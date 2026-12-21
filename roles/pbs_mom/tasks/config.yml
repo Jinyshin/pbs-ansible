@@ -5,8 +5,7 @@
   vars:
     base:
       PBS_SERVER: "{{ pbs_primary }}"
-      PBS_EXEC: /opt/pbs
-      PBS_HOME: /var/spool/pbs
+      PBS_HOME: "{{ pbs_home }}"
       PBS_START_SERVER: '0'
       PBS_START_SCHED: '0'
       PBS_START_COMM: '0'
@@ -21,12 +20,19 @@
   register: prior_conf
   no_log: true
 
+# 설치 시 RPM이 결정하는 경로다. pbs.conf에서 사후 변경하지 않는다.
+- name: 이미 설치된 PBS_EXEC 경로 확인
+  ansible.builtin.assert:
+    that: >-
+      (prior_conf.content | b64decode | regex_findall('(?m)^PBS_EXEC=(.*)$')) == [pbs_exec]
+    fail_msg: "설치된 PBS_EXEC와 pbs_exec가 다릅니다. RPM 설치 경로를 확인하세요."
+
 - name: 중복 설정과 다른 클러스터의 기존 설정 보호
   ansible.builtin.assert:
     that:
       - "(conf | regex_findall('(?m)^' ~ item.key ~ '=' ) | length) <= 1"
       - "pbs_secondary | length > 0 or conf is not search('(?m)^PBS_(PRIMARY|SECONDARY)=')"
-      - "item.key not in ['PBS_SERVER','PBS_HOME','PBS_PRIMARY','PBS_SECONDARY','PBS_EXEC'] or conf is not search('(?m)^' ~ item.key ~ '=') or (item.key ~ '=' ~ item.value) in conf.splitlines()"
+      - "item.key not in ['PBS_SERVER','PBS_HOME','PBS_PRIMARY','PBS_SECONDARY'] or conf is not search('(?m)^' ~ item.key ~ '=') or (item.key ~ '=' ~ item.value) in conf.splitlines()"
   vars:
     conf: "{{ prior_conf.content | b64decode }}"
   loop: "{{ mom_config | dict2items }}"
@@ -45,7 +51,7 @@
       {%- for key, value in mom_config.items() -%}
       {%- set _ = lines.append({'path':'/etc/pbs.conf','pattern':'^' ~ key ~ '=', 'line':key ~ '=' ~ value}) -%}
       {%- endfor -%}
-      {{ lines + [{'path':'/var/spool/pbs/pbs_environment','pattern':'^TZ=','line':'TZ=' ~ pbs_timezone}] }}
+      {{ lines + [{'path':pbs_home ~ '/pbs_environment','pattern':'^TZ=','line':'TZ=' ~ pbs_timezone}] }}
 
 - name: 준비되지 않은 노드의 기동 차단
   ansible.builtin.assert:
@@ -60,7 +66,7 @@
       ansible.builtin.include_tasks: backup.yml
       vars:
         backup_label: pbs-config
-        backup_files: [/etc/pbs.conf, /var/spool/pbs/pbs_environment]
+        backup_files: [/etc/pbs.conf, "{{ pbs_home }}/pbs_environment"]
 
     - name: 필요한 설정만 갱신
       ansible.builtin.lineinfile:

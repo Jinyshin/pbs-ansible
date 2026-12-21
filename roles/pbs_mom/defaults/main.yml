@@ -1,5 +1,12 @@
 ---
 pbs_secondary: ""
+# 다른 경로를 지정해도 기본 위치의 기존 설치 흔적은 보호한다.
+_pbs_default_exec: /opt/pbs
+_pbs_default_home: /var/spool/pbs
+pbs_exec: "{{ _pbs_default_exec }}"
+pbs_primary_exec: "{{ pbs_exec }}"
+pbs_home: "{{ _pbs_default_home }}"
+pbs_logical_vnode_prefix: "k8s-"
 pbs_backup_root: /home/rocky/backup
 pbs_timezone: Asia/Seoul
 pbs_activate: false

@@ -32,7 +32,7 @@
     fail_msg: 기존 vnode를 자동으로 변경할 수 없습니다. 관리자 확인이 필요합니다.
 
 - name: 재등록 시 기존 vnode 상태 확인
-  ansible.builtin.command: "/opt/pbs/bin/pbsnodes -v {{ inventory_hostname }}"
+  ansible.builtin.command: "{{ pbs_primary_exec }}/bin/pbsnodes -v {{ inventory_hostname }}"
   delegate_to: "{{ pbs_primary }}"
   changed_when: false
   register: prior_vnode
@@ -54,7 +54,7 @@
       ansible.builtin.tempfile:
         path: "{{ pbs_backup_root }}"
         state: directory
-        prefix: "mom-vnodes-{{ lookup('pipe', 'TZ=Asia/Seoul date +%Y%m%d-%H%M%S') }}-"
+        prefix: "mom-vnodes-{{ lookup('pipe', 'TZ=' ~ (pbs_timezone | quote) ~ ' date +%Y%m%d-%H%M%S') }}-"
       register: server_snapshot
     - name: qmgr 출력 보관
       ansible.builtin.copy:
@@ -83,7 +83,7 @@
 - name: 신규 vnode는 offline으로 등록
   ansible.builtin.command:
     argv:
-      - /opt/pbs/bin/qmgr
+      - "{{ pbs_primary_exec }}/bin/qmgr"
       - -c
       - "create node {{ inventory_hostname }} state=offline,comment=ansible-mom-{{ inventory_hostname }}"
   delegate_to: "{{ pbs_primary }}"
@@ -100,7 +100,7 @@
   block:
     - name: offline만 해제
       ansible.builtin.command:
-        argv: [/opt/pbs/bin/qmgr, -c, "set node {{ inventory_hostname }} state-=offline"]
+        argv: ["{{ pbs_primary_exec }}/bin/qmgr", -c, "set node {{ inventory_hostname }} state-=offline"]
       delegate_to: "{{ pbs_primary }}"
       changed_when: true
 

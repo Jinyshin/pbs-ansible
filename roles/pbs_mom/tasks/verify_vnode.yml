@@ -5,7 +5,7 @@
     fields: "{{ current_vnode.stdout_lines | default([]) | map('trim') | list }}"
   block:
     - name: "{{ inventory_hostname }}의 {{ expected_state }} 상태 및 버전 확인"
-      ansible.builtin.command: "/opt/pbs/bin/pbsnodes -v {{ inventory_hostname }}"
+      ansible.builtin.command: "{{ pbs_primary_exec }}/bin/pbsnodes -v {{ inventory_hostname }}"
       delegate_to: "{{ pbs_primary }}"
       changed_when: false
       register: current_vnode

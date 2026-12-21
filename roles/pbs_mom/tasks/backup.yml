@@ -8,7 +8,7 @@
   ansible.builtin.tempfile:
     state: directory
     path: "{{ pbs_backup_root }}"
-    prefix: "mom-{{ backup_label }}-{{ lookup('pipe', 'TZ=Asia/Seoul date +%Y%m%d-%H%M%S') }}-"
+    prefix: "mom-{{ backup_label }}-{{ lookup('pipe', 'TZ=' ~ (pbs_timezone | quote) ~ ' date +%Y%m%d-%H%M%S') }}-"
   register: snapshot
 
 - name: 기존 파일 메타데이터와 함께 백업

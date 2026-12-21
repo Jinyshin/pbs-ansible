@@ -47,14 +47,19 @@
     - name: RPM 실행
       environment:
         PBS_SERVER: "{{ pbs_primary }}"
-        PBS_HOME: /var/spool/pbs
+        PBS_HOME: "{{ pbs_home }}"
+      vars:
+        prefix_args: "{{ [] if pbs_exec == _pbs_default_exec else ['--prefix', pbs_exec] }}"
+        rpm_file: "{{ staging.path }}/execution.rpm"
       block:
         - name: 의존성 및 충돌 검사
-          ansible.builtin.command: "rpm -i --test {{ staging.path }}/execution.rpm"
+          ansible.builtin.command:
+            argv: "{{ ['rpm', '-i', '--test'] + prefix_args + [rpm_file] }}"
           changed_when: false
 
         - name: 실행 전용 RPM 설치
-          ansible.builtin.command: "rpm -i {{ staging.path }}/execution.rpm"
+          ansible.builtin.command:
+            argv: "{{ ['rpm', '-i'] + prefix_args + [rpm_file] }}"
           changed_when: true
   always:
     - name: 실행 노드 임시 파일 정리
