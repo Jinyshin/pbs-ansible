@@ -18,14 +18,7 @@
     BL26_CASE: "{{ scenario.name }}"
     BL26_VERSION: "{{ pbs_version }}"
   block:
-    - ansible.builtin.include_tasks: "{{ sandbox.path }}/hosts.yml"
-      vars:
-        destination: "{{ inventory_hostname }}"
-        peers: ["{{ inventory_hostname }}"]
-      when: pbs_stage == 'prepare'
-
-    - ansible.builtin.include_tasks: "{{ sandbox.path }}/register.yml"
-      when: pbs_stage != 'prepare'
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/main.yml"
   rescue:
     - ansible.builtin.set_fact:
         result_error: >-
@@ -39,6 +32,9 @@
   ansible.builtin.assert:
     that:
       - (scenario.error in result_error) if scenario.error is defined else result_error == ''
+      - calls.count('lookup pbs-master') == 1
+      - calls.count('lookup pbs-second') == 1
+      - not (scenario.blocked | default(false)) or 'ip -o -4 address show' not in calls
       - calls.count('pbsnodes -v') == scenario.polls | default(0)
       - calls.count('cp -a') == (scenario.added | default(false) | int)
       - calls.count('systemd started') == (scenario.create | default(false) | int)

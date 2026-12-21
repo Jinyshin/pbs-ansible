@@ -6,8 +6,8 @@
 | 단계 | 대상 | 결과 |
 |---|---|---|
 | `preflight` | 실행 노드·Primary | OS, 기존 설치, UID·GID 충돌, 서버 버전, vnode, RPM 해시 확인 |
-| `hosts` (선택) | Primary·Secondary | 실행 노드 이름이 해석되지 않을 때만 hosts에 추가 |
-| `prepare` | 실행 노드 | 호스트명, 시간대, hosts, 사용자, 실행 RPM, MoM 설정. 서비스 자동 시작 해제 |
+| `hosts` | 모든 PBS 서버 | 실행 노드의 사설 IPv4 확인, 누락된 경우에만 `/etc/hosts`에 추가 |
+| `prepare` | 모든 PBS 서버·실행 노드 | 서버 측 주소 재확인 후 실행 노드의 OS·계정 설정, RPM 설치, MoM 설정 및 자동 시작 해제 |
 | `register` | 실행 노드·Primary | MoM 기동과 자동 시작 설정, 새 vnode를 offline으로 생성한 뒤 상태 보고와 버전 확인 |
 | `release` | Primary | 지정한 vnode의 offline 해제, free와 PBS 버전 확인 |
 
@@ -72,16 +72,30 @@ ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 --ch
 실행 계정이 이미 있으면 UID와 기본 GID를 검사합니다.
 호스트명·IP 충돌과 설치 패키지의 의존성은 해당 변경 단계에서 다시 검사합니다.
 
-### 2. 이름 해석 준비 (필요할 때만)
+### 2. PBS 서버에서 실행 노드 이름 확인 및 등록
 
-서버에서 `getent ahostsv4 worker03` 결과를 확인합니다.
-DNS가 준비됐으면 건너뜁니다. 다음 명령은 양쪽 PBS 서버의 /etc/hosts를 변경할 수 있습니다.
+DNS가 설정돼 있어도 이 단계를 실행하세요.
+`--limit worker03`은 추가할 실행 노드를 지정합니다.
+플레이북은 Primary와 구성된 Secondary에서 각각 `getent ahostsv4 worker03`을 실행합니다.
+
+- 인벤토리의 `private_ip`만 나오면 파일을 변경하지 않습니다.
+- 이름을 찾지 못하면 해당 서버의 `/etc/hosts`를 백업하고 사설 IPv4를 추가한 뒤 다시 조회합니다.
+- 다른 IPv4가 나오거나 기존 항목과 충돌하면 덮어쓰지 않고 중단합니다.
+
+아래 명령의 `pbs_allow_server_hosts=true`는 필요한 경우 서버의 `/etc/hosts` 수정을 허용합니다.
 
 ```bash
 ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=hosts -e pbs_allow_server_hosts=true
 ```
 
 ### 3. 설치
+
+실행 노드의 설정을 바꾸기 전에 모든 PBS 서버에서 이름을 다시 조회합니다.
+한 곳이라도 실행 노드의 사설 IPv4를 찾지 못하거나 다른 IPv4가 함께 나오면 설치를 중단합니다.
+DNS와 `/etc/hosts`를 확인한 뒤 2단계부터 다시 진행하세요.
+
+`register`와 `release`에서도 같은 검사를 수행합니다.
+세 단계 모두 서버의 `/etc/hosts`를 수정하지 않습니다.
 
 ```bash
 ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=prepare
@@ -160,6 +174,7 @@ ansible-playbook -i inventories/example.yml tests/rpm.yml
 
 등록 및 RPM 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.
 외부 명령과 서비스 기동을 모의 처리하고 실제 역할의 조건, 재시도 및 hosts 파일 변경을 검사합니다.
+서버 한 대에서만 주소가 누락되거나 다른 IPv4가 나와도 실행 노드 준비 전에 중단하는지 확인합니다.
 의도한 거부 시나리오도 실패 메시지가 출력됩니다. 마지막의 `failed=0`과 각 시나리오 검증 결과를 확인합니다.
 
 RPM 테스트에서 `7.el9`는 릴리스 번호 변경을 가정한 모의 값입니다. 실제 RPM을 설치하지 않습니다.

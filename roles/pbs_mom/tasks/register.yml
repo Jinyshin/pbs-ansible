@@ -11,14 +11,6 @@
 - name: 기동 또는 배치 허용 전 실행 노드의 자기 이름 재검사
   ansible.builtin.include_tasks: verify_address.yml
 
-- name: 각 서버에서 실행 노드 이름 해석 확인
-  ansible.builtin.command: "getent ahostsv4 {{ inventory_hostname }}"
-  delegate_to: "{{ item }}"
-  loop: "{{ groups['pbs_servers'] }}"
-  changed_when: false
-  register: server_lookup
-  failed_when: server_lookup.rc != 0 or (server_lookup.stdout_lines | map('split') | map('first') | unique | list != [hostvars[inventory_hostname].private_ip])
-
 - name: 신규 vnode와 기존 vnode 구분
   ansible.builtin.set_fact:
     vnode_exists: "{{ vnode_list.stdout is search('(?m)^create node ' ~ inventory_hostname ~ '( |$)') }}"

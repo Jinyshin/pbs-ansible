@@ -1,0 +1,24 @@
+---
+- name: 각 PBS 서버에서 실행 노드의 IPv4 조회
+  ansible.builtin.command: "getent ahostsv4 {{ inventory_hostname }}"
+  delegate_to: "{{ pbs_server }}"
+  loop: "{{ groups['pbs_servers'] }}"
+  loop_control:
+    loop_var: pbs_server
+  register: server_lookup
+  changed_when: false
+  failed_when: server_lookup.rc not in [0, 2]
+
+- name: 모든 PBS 서버에서 실행 노드의 사설 IPv4만 반환하는지 확인
+  vars:
+    expected_ip: "{{ hostvars[inventory_hostname].private_ip }}"
+    addresses: "{{ item.stdout_lines | map('split') | map('first') | unique | list }}"
+  ansible.builtin.assert:
+    that: item.rc == 0 and addresses == [expected_ip]
+    fail_msg: >-
+      {{ item.pbs_server }}에서 {{ inventory_hostname }} 이름 해석 실패.
+      기대 IP {{ expected_ip }}, 조회 결과 {{ addresses }}.
+      DNS와 /etc/hosts를 확인하고 hosts 단계를 다시 실행하세요.
+  loop: "{{ server_lookup.results }}"
+  loop_control:
+    label: "{{ item.pbs_server }}"

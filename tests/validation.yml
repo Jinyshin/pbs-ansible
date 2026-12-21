@@ -53,6 +53,12 @@
             - {name: again, stage: prepare}
             - {name: missing, stage: prepare, reset: true, added: true}
             - {name: stuck, stage: prepare, reset: true, error: "자기 이름 해석 실패", added: true}
+            - {name: primary_missing, stage: prepare, blocked: true, error: "pbs-master에서 worker03 이름 해석 실패"}
+            - {name: secondary_missing, stage: prepare, blocked: true, error: "pbs-second에서 worker03 이름 해석 실패"}
+            - {name: wrong_ip, stage: prepare, blocked: true, error: "조회 결과 ['10.0.0.99']"}
+            - {name: multiple_ips, stage: prepare, blocked: true, error: "조회 결과 ['10.0.0.99', '10.0.0.33']"}
+            - {name: register_missing, stage: register, error: "pbs-second에서 worker03 이름 해석 실패"}
+            - {name: release_missing, stage: release, error: "pbs-second에서 worker03 이름 해석 실패"}
             - {name: before_start, stage: register, error: "자기 이름 해석 실패"}
             - {name: delayed, stage: register, polls: 2, create: true}
             - {name: timeout, stage: register, polls: 3, create: true, error: "state-unknown,offline"}

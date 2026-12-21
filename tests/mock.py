@@ -25,6 +25,8 @@ def prepare(target, rpm=False):
                 task['ansible.builtin.stat']['path'] = str(target / 'empty') + '{{ item }}'
             if 'ansible.builtin.systemd_service' in task:
                 task['ansible.builtin.command'] = 'systemd ' + task.pop('ansible.builtin.systemd_service')['state']
+            if task.get('register') == 'server_lookup':
+                task['environment'] = {'MOCK_SERVER': task['delegate_to']}
             if 'ansible.builtin.command' in task:
                 cmd = task['ansible.builtin.command']
                 if isinstance(cmd, str):
@@ -35,13 +37,18 @@ def prepare(target, rpm=False):
                     cmd['argv'] = mock + cmd['argv']
                 task['ansible.builtin.command']['chdir'] = str(target)
 
-    files = ('hosts', 'backup', 'register', 'verify_address', 'verify_vnode')
+    files = ('main', 'verify_server_hosts', 'prepare', 'hosts', 'backup', 'register', 'verify_address', 'verify_vnode')
     if rpm:
         files = ('inspect', 'verify_rpm', 'install', 'config', 'backup')
     for name in files:
         text = (source / (name + '.yml')).read_text().replace('/etc/hosts', str(target / 'hosts'))
         text = text.replace('/etc/pbs.conf', str(target / 'pbs.conf'))
         tasks = yaml.safe_load(text)
+        if name == 'prepare':
+            # Keep only the worker's hosts task. Never run OS or package changes.
+            tasks = [t for t in tasks if t.get('ansible.builtin.include_tasks') == 'hosts.yml']
+            assert len(tasks) == 1
+            tasks[0]['vars']['peers'] = [node]
         isolate(tasks)
         (target / (name + '.yml')).write_text(yaml.safe_dump(tasks, allow_unicode=True, sort_keys=False))
     if rpm:
@@ -49,8 +56,9 @@ def prepare(target, rpm=False):
         (target / 'home').mkdir()
         (target / 'home/pbs_environment').write_text('TZ=UTC\n')
         return
-    # Registration starts after the existing PBS configuration has been checked.
-    (target / 'config.yml').write_text('[]\n')
+    # Input, installation and configuration checks have separate test suites.
+    for name in ('inputs', 'inspect', 'config'):
+        (target / (name + '.yml')).write_text('[]\n')
     (target / 'hosts').write_text('127.0.0.1 localhost\n')
 
 
@@ -61,6 +69,8 @@ def run(cmd, args):
     calls = target / 'calls'
     with calls.open('a') as log:
         print(cmd, *args, file=log)
+        if 'MOCK_SERVER' in os.environ:
+            print('lookup', os.environ['MOCK_SERVER'], file=log)
     if cmd == 'rpm':
         return simulate_rpm(case, args)
     if cmd == 'hostname':
@@ -74,6 +84,21 @@ def run(cmd, args):
     elif cmd == 'ip':
         print(f'2: eth0 inet {ip}/24')
     elif cmd == 'getent':
+        server = os.environ.get('MOCK_SERVER')
+        if server:
+            assert args == ['ahostsv4', node]
+            if server == 'pbs-master' and case == 'primary_missing':
+                return 2
+            if server == 'pbs-second':
+                if case in ('secondary_missing', 'register_missing', 'release_missing'):
+                    return 2
+                if case in ('wrong_ip', 'multiple_ips'):
+                    print('10.0.0.99 STREAM worker03')
+                    if case == 'wrong_ip':
+                        return 0
+            print(ip, 'STREAM worker03')
+            print(ip, 'DGRAM worker03')
+            return 0
         if args[0] in ('passwd', 'group'):
             print('pbsworks:x:1001:1001')
             return 0
