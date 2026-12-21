@@ -1,17 +1,140 @@
-# PBS · Access · Remote Desktop Ansible
+# pbs-ansible
 
-PBS·Access 및 원격데스크톱 환경의 설치·설정을 자동화합니다.
+기존 PBS Professional 클러스터에 Rocky Linux 9 x86_64 실행 노드(MoM)를 한 대씩 추가합니다.
+기본 실행은 읽기 전용입니다. 설치, 서비스 기동, 배치 허용은 각각 따로 실행합니다.
 
-## 구성 범위
+| 단계 | 대상 | 결과 |
+|---|---|---|
+| `preflight` | 실행 노드·Primary | OS, 기존 설치, UID·GID 충돌, 서버 버전, vnode, RPM 해시 확인 |
+| `hosts` (선택) | Primary·Secondary | 실행 노드 이름이 해석되지 않을 때만 hosts에 추가 |
+| `prepare` | 실행 노드 | 호스트명, 시간대, hosts, 사용자, 실행 RPM, MoM 설정. 서비스 자동 시작 해제 |
+| `register` | 실행 노드·Primary | MoM 기동과 자동 시작 설정, 새 vnode를 offline으로 생성한 뒤 상태 보고와 버전 확인 |
+| `release` | Primary | 지정한 vnode의 offline 해제, free와 PBS 버전 확인 |
 
-- 공통: 설치본 저장소용 NFS 연결
-- PBS: Server·실행 노드 설치 및 설정
-- Access: 서버·실행 노드 구성요소 설치 및 설정
-- 원격데스크톱: GPU 드라이버·데스크톱 환경 구성 및 Dock 등 화면 설정
+## 준비
 
-## 환경 설정
+- 제어 머신에 Python 3.12 이상과 SSH 클라이언트를 준비합니다. 아래 명령은 저장소 루트에서 실행합니다.
+- 실행 노드는 새 Rocky 9 VM이어야 합니다. Python 3, systemd, iproute, procps-ng, 파일 복사를 위한 SSH/SFTP, 비대화식 sudo가 필요합니다.
+- 서버와 실행 노드 사이에 이름 해석 및 사설망 통신을 준비합니다. 사이트의 PBS 포트와 방화벽 규칙을 확인합니다.
+- SSH 호스트 키 지문을 별도로 대조합니다. 개인키는 저장소 밖에서 SSH agent 또는 ~/.ssh/config로 지정합니다.
+- Primary의 SSH 계정이 읽을 수 있는 EL9 실행 RPM을 준비합니다. 신뢰할 수 있는 배포본의 SHA-256을 별도로 확인합니다.
+- Primary가 Active인 상태에서 실행합니다. PBS 서버 관리 작업은 Primary의 sudo 권한을 사용합니다.
+- 예시는 PBS 2026.1.0 HA 구성입니다. 단일 서버는 pbs_secondary와 해당 서버 항목을 함께 삭제합니다.
 
-- 서버 주소·NFS 경로·설치 버전 등은 환경변수 또는 외부 설정으로 지정
-- SSH 개인키는 저장소 외부의 로컬 파일 사용
-- 제품 설치본은 지정한 NFS에서 제공
-- 실제 환경 설정·인증정보·설치본·라이선스 파일은 Git 관리에서 제외
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp -n inventories/example.yml inventories/site.yml
+```
+
+인벤토리의 호스트 키는 실제 짧은 호스트명입니다.
+`ansible_host`는 SSH 접속 주소, `private_ip`는 PBS 통신 주소입니다.
+서버의 기존 실행 사용자 이름과 UID·GID를 확인하고 설치본 경로와 해시를 채웁니다.
+실제 인벤토리와 RPM은 커밋하지 않습니다.
+
+## 실행
+
+한 번에 한 대만 지정하세요. 단계별로 결과를 확인합니다.
+아래 예시의 실행 노드는 `worker03`입니다.
+기존 Worker와 사양을 맞추려면 4 OCPU(8 vCPU), 메모리 16GB, 부트 볼륨 100GB를 권장합니다.
+
+### 1. 사전 점검
+
+```bash
+ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 --check
+```
+
+기존 PBS Server·Client, 다른 빌드, 남아 있는 PBS 디렉터리, k3s·kubelet 경로, 같은 이름의 논리 vnode가 있으면 중단합니다.
+실행 계정이 이미 있으면 UID와 기본 GID를 검사합니다.
+호스트명·IP 충돌과 설치 패키지의 의존성은 해당 변경 단계에서 다시 검사합니다.
+
+### 2. 이름 해석 준비 (필요할 때만)
+
+서버에서 `getent ahostsv4 worker03` 결과를 확인합니다.
+DNS가 준비됐으면 건너뜁니다. 다음 명령은 양쪽 PBS 서버의 /etc/hosts를 변경할 수 있습니다.
+
+```bash
+ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=hosts -e pbs_allow_server_hosts=true
+```
+
+### 3. 설치
+
+```bash
+ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=prepare
+```
+
+- 실행 노드에서 자기 이름을 조회할 때 인벤토리의 사설 IPv4가 먼저 나오는지 확인합니다.
+  이름을 찾지 못하거나 링크 로컬 IPv6가 먼저 나오면 기존 매핑을 확인하고 /etc/hosts를 백업한 뒤 사설 IPv4를 추가합니다.
+  다른 IPv4, 기존 파일 항목과의 충돌, 변경 후에도 잘못된 조회 순서가 있으면 중단합니다.
+  올바른 IPv4가 우선하면 IPv6 주소가 뒤에 있어도 설정을 유지합니다.
+- 실행 노드의 PBS_HOME은 로컬 /var/spool/pbs입니다. 서버 HA 공유 디스크는 연결하지 않습니다.
+- 설치본을 Primary에서 제어 머신의 임시 폴더를 거쳐 실행 노드로 전송합니다. SHA-256, 패키지명, 빌드, 아키텍처와 rpm -i --test 결과를 검사합니다.
+- RPM이 만든 pbs.conf와 pbs_environment에서 관리하는 값만 맞춥니다. 실행 중인 PBS의 설정은 바꾸지 않습니다.
+- 동일한 UID·GID의 로컬 실행 계정을 만듭니다. 공유 HOME, 사용자 SSH 인증, 결과 파일 전송은 별도 구성입니다.
+
+### 4. 기동과 등록
+
+승인 후 실행합니다. 신규 vnode는 offline 상태로 등록합니다.
+
+```bash
+ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=register -e pbs_activate=true
+```
+
+- 기동 전에 자기 이름의 주소 순서를 다시 확인합니다. 이 단계에서 hosts를 수정하지 않습니다.
+- Primary가 새 vnode를 정확히 `offline`으로 보고하고 버전이 일치할 때까지 조회합니다.
+  초기 `state-unknown,offline`이나 `pbs_version = unavailable`은 통과하지 못합니다.
+  기본값은 최초 조회 후 5초 간격으로 최대 12회 재시도합니다(`pbs_vnode_delay`, `pbs_vnode_retries`).
+- MoM 이름, 관리 표식과 할당 Job 유무도 검사합니다. 기존 관리 대상이 이미 `free`라면 조회만 합니다.
+- 실패 시 자동 재시작, vnode 삭제, offline 해제는 하지 않습니다. MoM은 실행 중일 수 있습니다.
+  실행 노드에서 `getent ahosts worker03`과 MoM 로그를, Primary에서 `/opt/pbs/bin/pbsnodes -v worker03`을 확인하세요.
+
+### 5. 배치 허용
+
+**실행 즉시 대기 중인 일반 PBS Job이 배정될 수 있습니다.**
+노드 상태와 작업 큐를 먼저 검토하고 별도 승인 후 한 번만 실행합니다.
+기존에 등록한 다른 노드의 offline은 해제하지 않습니다.
+
+```bash
+ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e pbs_stage=release -e pbs_release=true
+```
+
+해제 직전에 offline 상태, 버전, MoM, 관리 표식과 Job 유무를 다시 검사합니다.
+free 확인이 지연되면 상태와 버전, 배정된 Job 및 MoM 로그를 먼저 조회합니다.
+시간 초과가 발생해도 offline이 이미 해제됐을 수 있습니다.
+테스트 Job은 자동 제출하지 않습니다.
+
+## 백업과 복구
+
+- 변경 호스트에서 출력한 `/home/rocky/backup/mom-대상-날짜-시각-접미사/`를 확인합니다. 백업 루트는 pbs_backup_root로 지정할 수 있습니다.
+- 설치 전후 설정 파일은 원래 경로 구조로, vnode 목록은 nodes.before.qmgr로 보관합니다. 전체 qmgr 출력을 일괄 재실행하지 마세요.
+- 복구 시 신규 배치를 먼저 차단하고 작업·예약이 없는지 확인합니다. 승인 후 이번에 추가한 vnode와 서비스만 정리합니다.
+- 기존 설정은 원본과 비교한 뒤 이번 변경만 복원합니다. OS 시간대·호스트명과 자동 시작 여부도 확인합니다. 사용자 HOME과 PBS 데이터는 자동 삭제하지 않습니다.
+
+## 범위와 근거
+
+`playbooks/mom.yml`이 `roles/pbs_mom/`을 호출합니다.
+추후 Access와 Remote Desktop은 별도 플레이북과 역할로 추가할 수 있습니다.
+서버 설치, 라이선스, 큐, SELinux·방화벽 정책, Kubernetes 가입, AOE, cgroups 설정은 변경하지 않습니다.
+
+PBS Professional 2026.1.0 Big Book 기준입니다.
+
+- Installation & Upgrade Guide §2.1.2.5 IG-8, §2.1.3.4 IG-9, §3.5.2.4.i IG-28, §3.5.2.4.vi IG-29
+- Administrator’s Guide §3.3.3 AG-45~46, §11.2.5.3.iv AG-409~410, §12.5.1 AG-464~465
+
+- Reference Guide §3.2 RG-248. 서버와 Secondary는 MoM이 자동으로 허용하므로 mom_priv/config에 $clienthost를 추가하지 않습니다.
+
+## 로컬 테스트
+
+```bash
+ansible-playbook -i inventories/example.yml tests/syntax.yml --syntax-check
+ansible-playbook -i inventories/example.yml tests/inputs.yml
+ansible-playbook -i inventories/example.yml tests/validation.yml
+```
+
+입력 테스트는 잘못된 5개 입력의 거부를 확인합니다.
+정상 결과는 마지막 줄의 failed=0, rescued=5입니다.
+
+등록 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.
+외부 명령과 서비스 기동을 모의 처리하고 실제 역할의 조건, 재시도 및 hosts 파일 변경을 검사합니다.
+의도한 거부 시나리오도 실패 메시지가 출력됩니다. 마지막의 `failed=0`과 각 시나리오 검증 결과를 확인합니다.
