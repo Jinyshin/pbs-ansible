@@ -1,0 +1,34 @@
+---
+# 재시도 대상은 조회뿐이다. qmgr이나 서비스 기동은 반복하지 않는다.
+- name: Primary에서 MoM의 상태 보고 확인
+  vars:
+    fields: "{{ current_vnode.stdout_lines | default([]) | map('trim') | list }}"
+  block:
+    - name: "{{ inventory_hostname }}의 {{ expected_state }} 상태 및 버전 확인"
+      ansible.builtin.command: "/opt/pbs/bin/pbsnodes -v {{ inventory_hostname }}"
+      delegate_to: "{{ pbs_primary }}"
+      changed_when: false
+      register: current_vnode
+      retries: "{{ pbs_vnode_retries }}"
+      delay: "{{ pbs_vnode_delay }}"
+      until:
+        - current_vnode.rc == 0
+        - "('state = ' ~ expected_state) in fields"
+        - "('pbs_version = ' ~ pbs_version) in fields"
+
+    - name: 대상 MoM과 관리 표식 및 배치 허용 전 작업 유무 확인
+      ansible.builtin.assert:
+        that:
+          - "('Mom = ' ~ inventory_hostname) in fields"
+          - "('comment = ansible-mom-' ~ inventory_hostname) in fields"
+          - "expected_state != 'offline' or current_vnode.stdout is not search('(?m)^ +jobs =')"
+  rescue:
+    - name: 상태 보고 실패 시 추가 변경 없이 중단
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} vnode 검증 실패. 기대 상태 {{ expected_state }},
+          기대 버전 {{ pbs_version }}, 기대 IP {{ hostvars[inventory_hostname].private_ip }},
+          주소 조회 {{ self_lookup.stdout_lines | default([]) }}.
+          마지막 결과 {{ current_vnode.stdout | default('') }}
+          {{ current_vnode.stderr | default('') }} {{ ansible_failed_result.msg | default('') }}.
+          Primary의 pbsnodes 결과와 MoM 로그를 확인하세요.

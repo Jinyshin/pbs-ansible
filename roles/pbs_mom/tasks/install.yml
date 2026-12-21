@@ -1,0 +1,69 @@
+---
+- name: 실행 노드 전용 임시 폴더
+  ansible.builtin.tempfile:
+    state: directory
+  register: staging
+
+- name: 승인한 RPM만 설치
+  block:
+    - name: Ansible 제어 호스트 임시 폴더
+      ansible.builtin.tempfile:
+        state: directory
+      delegate_to: localhost
+      become: false
+      register: local_staging
+
+    - name: Primary에서 설치본 가져오기
+      ansible.builtin.fetch:
+        src: "{{ pbs_rpm_path }}"
+        dest: "{{ local_staging.path }}/execution.rpm"
+        flat: true
+      delegate_to: "{{ pbs_primary }}"
+      become: false
+
+    - name: 실행 노드에 전송
+      ansible.builtin.copy:
+        src: "{{ local_staging.path }}/execution.rpm"
+        dest: "{{ staging.path }}/execution.rpm"
+        mode: '0600'
+
+    - name: 전송한 파일 검증
+      ansible.builtin.stat:
+        path: "{{ staging.path }}/execution.rpm"
+        checksum_algorithm: sha256
+      register: received
+
+    - name: SHA-256 일치 확인
+      ansible.builtin.assert:
+        that: received.stat.checksum == pbs_rpm_sha256
+
+    - name: 패키지 이름과 버전 확인
+      ansible.builtin.command: "rpm -qp --queryformat '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}' {{ staging.path }}/execution.rpm"
+      register: metadata
+      changed_when: false
+      failed_when: metadata.rc != 0 or metadata.stdout != 'pbspro-execution ' ~ pbs_version ~ '-0.el9.x86_64'
+
+    - name: RPM 실행
+      environment:
+        PBS_SERVER: "{{ pbs_primary }}"
+        PBS_HOME: /var/spool/pbs
+      block:
+        - name: 의존성 및 충돌 검사
+          ansible.builtin.command: "rpm -i --test {{ staging.path }}/execution.rpm"
+          changed_when: false
+
+        - name: 실행 전용 RPM 설치
+          ansible.builtin.command: "rpm -i {{ staging.path }}/execution.rpm"
+          changed_when: true
+  always:
+    - name: 실행 노드 임시 파일 정리
+      ansible.builtin.file:
+        path: "{{ staging.path }}"
+        state: absent
+    - name: 제어 호스트 임시 파일 정리
+      ansible.builtin.file:
+        path: "{{ local_staging.path }}"
+        state: absent
+      when: local_staging.path is defined
+      delegate_to: localhost
+      become: false

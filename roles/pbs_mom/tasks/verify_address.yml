@@ -1,0 +1,22 @@
+---
+# ahostsv4만 조회하면 myhostname이 링크 로컬 IPv6를 먼저 반환하는 경우를 놓친다.
+- name: 실행 노드가 자기 이름을 해석하는 순서 확인
+  ansible.builtin.command: "getent ahosts {{ inventory_hostname }}"
+  register: self_lookup
+  changed_when: false
+  failed_when: self_lookup.rc not in [0, 2]
+
+- name: 실행 노드의 첫 주소와 인벤토리 대조
+  vars:
+    addresses: "{{ self_lookup.stdout_lines | map('split') | map('first') | unique | list }}"
+    expected_ip: "{{ hostvars[inventory_hostname].private_ip }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        (addresses | first | default('')) == expected_ip or
+        (allow_self_fix | default(false) and
+         (self_lookup.rc == 2 or
+          (addresses | first | default('')) is match('(?i)^fe[89ab][0-9a-f]:')))
+    fail_msg: >-
+      {{ inventory_hostname }} 자기 이름 해석 실패. 기대 IP {{ expected_ip }},
+      조회 순서 {{ addresses }}. /etc/hosts와 이름 해석 순서를 확인하세요.

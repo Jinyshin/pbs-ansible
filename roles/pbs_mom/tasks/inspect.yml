@@ -1,0 +1,116 @@
+---
+- name: 게스트 사양 확인
+  ansible.builtin.setup:
+    gather_subset: [min, network, hardware]
+
+- name: 신규 실행 노드 식별
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Rocky'
+      - ansible_facts.distribution_major_version == '9'
+      - ansible_facts.architecture == 'x86_64'
+      - private_ip in ansible_facts.all_ipv4_addresses
+      - ansible_facts.service_mgr == 'systemd'
+    fail_msg: 대상 VM과 인벤토리가 다릅니다.
+
+- name: 기존 PBS 패키지 확인
+  ansible.builtin.command: rpm -qa --queryformat "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n" "pbspro-*" "openpbs-*"
+  changed_when: false
+  check_mode: false
+  register: rpm_list
+
+- name: 기존 구성 또는 다른 역할의 노드 보호
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/etc/pbs.conf, /opt/pbs, /var/spool/pbs, /etc/rancher/k3s, /var/lib/kubelet]
+  register: existing_paths
+
+- name: 신규 VM 또는 버전이 같은 실행 전용 노드만 허용
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.hostname not in groups['pbs_servers']
+      - rpm_list.stdout_lines in [[], ['pbspro-execution ' ~ pbs_version ~ '-0.el9.x86_64']]
+      - not existing_paths.results[3].stat.exists and not existing_paths.results[4].stat.exists
+      - rpm_list.stdout != '' or not (existing_paths.results | selectattr('stat.exists') | list)
+      - pbs_stage not in ['register','release'] or rpm_list.stdout != ''
+      - rpm_list.stdout == '' or ansible_facts.hostname == inventory_hostname
+    fail_msg: 기존 환경과 충돌하거나 설치가 필요합니다. 자동 이전이나 재설치를 하지 않습니다.
+
+- name: 실제 실행 경로의 호스트명과 기존 클러스터 확인
+  ansible.builtin.command: hostname -s
+  delegate_to: "{{ pbs_primary }}"
+  register: master_name
+  changed_when: false
+  check_mode: false
+  failed_when: master_name.rc != 0 or master_name.stdout != pbs_primary
+
+- name: 실제 Primary 확인
+  ansible.builtin.command: /opt/pbs/bin/qstat -Bf
+  delegate_to: "{{ pbs_primary }}"
+  check_mode: false
+  changed_when: false
+  register: primary_status
+
+- name: Active 서버와 빌드 일치 확인
+  ansible.builtin.assert:
+    that:
+      - "'server_state = Active' in primary_status.stdout"
+      - "('server_host = ' ~ pbs_primary) in (primary_status.stdout_lines | map('trim') | list)"
+      - "('pbs_version = ' ~ pbs_version) in (primary_status.stdout_lines | map('trim') | list)"
+
+- name: 현재 등록된 vnode 조회
+  ansible.builtin.command: /opt/pbs/bin/qmgr -c 'print node @default'
+  changed_when: false
+  check_mode: false
+  delegate_to: "{{ pbs_primary }}"
+  register: vnode_list
+
+- name: 논리 vnode와의 중복 등록 방지
+  ansible.builtin.assert:
+    that:
+      - "vnode_list.stdout is not search('(?m)^create node k8s-' ~ inventory_hostname ~ '( |$)')"
+      - "rpm_list.stdout != '' or vnode_list.stdout is not search('(?m)^create node ' ~ inventory_hostname ~ '( |$)')"
+
+- name: Primary의 설치본 해시 확인
+  ansible.builtin.stat:
+    path: "{{ pbs_rpm_path }}"
+    checksum_algorithm: sha256
+  register: source_rpm
+  delegate_to: "{{ pbs_primary }}"
+
+- name: 검토된 설치본만 허용
+  ansible.builtin.assert:
+    that: source_rpm.stat.checksum | default('') == pbs_rpm_sha256
+
+- name: Primary에서 실행 사용자와 ID 대조
+  ansible.builtin.command: "getent passwd {{ pbs_user }}"
+  delegate_to: "{{ pbs_primary }}"
+  register: account
+  check_mode: false
+  changed_when: false
+  failed_when: account.rc != 0 or account.stdout.split(':')[2:4] != [pbs_uid | string, pbs_gid | string]
+
+- name: 실행 사용자와 UID, GID 충돌 확인
+  ansible.builtin.command: "getent {{ item }}"
+  loop:
+    - "passwd {{ pbs_user }}"
+    - "passwd {{ pbs_uid }}"
+    - "group {{ pbs_user }}"
+    - "group {{ pbs_gid }}"
+  register: identities
+  changed_when: false
+  check_mode: false
+  failed_when: identities.rc not in [0, 2]
+
+- name: 기존 계정의 ID 변경 금지
+  ansible.builtin.assert:
+    that:
+      - item.rc == 2 or (item.stdout.split(':')[0] == pbs_user and item.stdout.split(':')[2] == (pbs_gid if item.item.startswith('group') else pbs_uid) | string)
+      - item.rc == 2 or item.item.startswith('group') or item.stdout.split(':')[3] == pbs_gid | string
+  loop: "{{ identities.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: 사전 점검 요약
+  ansible.builtin.debug:
+    msg: "{{ ansible_facts.hostname }} / {{ ansible_facts.processor_vcpus }} vCPU / {{ ansible_facts.memtotal_mb }} MiB / {{ rpm_list.stdout | default('미설치', true) }}"

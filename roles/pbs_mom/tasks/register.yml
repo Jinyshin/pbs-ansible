@@ -1,0 +1,114 @@
+---
+- name: 설정 재검사
+  ansible.builtin.include_tasks: config.yml
+  vars:
+    verify_only: true
+
+- name: 등록 전 사용자 검증
+  ansible.builtin.assert:
+    that: identities.results[0].rc == 0
+
+- name: 기동 또는 배치 허용 전 실행 노드의 자기 이름 재검사
+  ansible.builtin.include_tasks: verify_address.yml
+
+- name: 각 서버에서 실행 노드 이름 해석 확인
+  ansible.builtin.command: "getent ahostsv4 {{ inventory_hostname }}"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['pbs_servers'] }}"
+  changed_when: false
+  register: server_lookup
+  failed_when: server_lookup.rc != 0 or (server_lookup.stdout_lines | map('split') | map('first') | unique | list != [hostvars[inventory_hostname].private_ip])
+
+- name: 신규 vnode와 기존 vnode 구분
+  ansible.builtin.set_fact:
+    vnode_exists: "{{ vnode_list.stdout is search('(?m)^create node ' ~ inventory_hostname ~ '( |$)') }}"
+
+- name: 관리자가 만든 기존 vnode 보호
+  ansible.builtin.assert:
+    that:
+      - "pbs_stage != 'release' or vnode_exists"
+      - >-
+        not vnode_exists or vnode_list.stdout is search('(?m)^set node ' ~ inventory_hostname ~ ' comment = "?ansible-mom-' ~ inventory_hostname ~ '"?$')
+    fail_msg: 기존 vnode를 자동으로 변경할 수 없습니다. 관리자 확인이 필요합니다.
+
+- name: 재등록 시 기존 vnode 상태 확인
+  ansible.builtin.command: "/opt/pbs/bin/pbsnodes -v {{ inventory_hostname }}"
+  delegate_to: "{{ pbs_primary }}"
+  changed_when: false
+  register: prior_vnode
+  when: pbs_stage == 'register' and vnode_exists
+
+- name: 이미 배치 가능한 노드는 조회만 수행
+  ansible.builtin.set_fact:
+    already_free: "{{ 'state = free' in (prior_vnode.stdout_lines | default([]) | map('trim') | list) }}"
+
+- name: vnode 생성 또는 활성화 전 백업
+  when: not vnode_exists or pbs_stage == 'release'
+  delegate_to: "{{ pbs_primary }}"
+  block:
+    - name: 백업 위치 준비
+      ansible.builtin.file:
+        path: "{{ pbs_backup_root }}"
+        state: directory
+    - name: 서버 설정 백업 폴더 생성
+      ansible.builtin.tempfile:
+        path: "{{ pbs_backup_root }}"
+        state: directory
+        prefix: "mom-vnodes-{{ lookup('pipe', 'TZ=Asia/Seoul date +%Y%m%d-%H%M%S') }}-"
+      register: server_snapshot
+    - name: qmgr 출력 보관
+      ansible.builtin.copy:
+        content: "{{ vnode_list.stdout }}\n"
+        dest: "{{ server_snapshot.path }}/nodes.before.qmgr"
+        mode: '0600'
+    - name: 백업 위치 출력
+      ansible.builtin.debug:
+        var: server_snapshot.path
+
+- name: 명시적으로 승인한 실행 노드 기동
+  ansible.builtin.systemd_service:
+    name: pbs.service
+    state: started
+    enabled: true
+  when: pbs_stage == 'register' and not already_free
+
+- name: MoM 실행 확인
+  ansible.builtin.command: pgrep -x pbs_mom
+  changed_when: false
+  register: process
+  retries: 5
+  delay: 2
+  until: process.rc == 0
+
+- name: 신규 vnode는 offline으로 등록
+  ansible.builtin.command:
+    argv:
+      - /opt/pbs/bin/qmgr
+      - -c
+      - "create node {{ inventory_hostname }} state=offline,comment=ansible-mom-{{ inventory_hostname }}"
+  delegate_to: "{{ pbs_primary }}"
+  when: not vnode_exists
+  changed_when: true
+
+- name: 등록 완료 또는 배치 허용 전 상태 보고 검증
+  ansible.builtin.include_tasks: verify_vnode.yml
+  vars:
+    expected_state: "{{ 'free' if already_free else 'offline' }}"
+
+- name: 운영자가 확인한 전용 vnode만 배치 허용
+  when: pbs_stage == 'release'
+  block:
+    - name: offline만 해제
+      ansible.builtin.command:
+        argv: [/opt/pbs/bin/qmgr, -c, "set node {{ inventory_hostname }} state-=offline"]
+      delegate_to: "{{ pbs_primary }}"
+      changed_when: true
+
+    - name: 배치 허용 후 상태 보고 검증
+      ansible.builtin.include_tasks: verify_vnode.yml
+      vars:
+        expected_state: free
+
+- name: 결과 확인
+  ansible.builtin.debug:
+    var: current_vnode.stdout_lines

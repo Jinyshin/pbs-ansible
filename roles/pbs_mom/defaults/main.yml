@@ -1,0 +1,9 @@
+---
+pbs_secondary: ""
+pbs_backup_root: /home/rocky/backup
+pbs_timezone: Asia/Seoul
+pbs_activate: false
+pbs_release: false
+pbs_stage: preflight
+pbs_vnode_retries: 12
+pbs_vnode_delay: 5
