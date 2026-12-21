@@ -30,7 +30,9 @@ cp -n inventories/example.yml inventories/site.yml
 
 인벤토리의 호스트 키는 실제 짧은 호스트명입니다.
 `ansible_host`는 SSH 접속 주소, `private_ip`는 PBS 통신 주소입니다.
-서버의 기존 실행 사용자 이름과 UID·GID를 확인하고 설치본 경로와 해시를 채웁니다.
+Primary의 실행 계정과 UID·기본 GID를 확인하고 설치본 경로와 해시를 채웁니다.
+`pbs_timezone`에 실행 노드의 시간대를 지정하세요. 예시 인벤토리는 `UTC`를 사용합니다.
+이 값은 실행 노드의 OS와 PBS 환경, 백업 폴더의 시각에 적용됩니다.
 실제 인벤토리와 RPM은 커밋하지 않습니다.
 
 ### 환경별 설정
@@ -42,7 +44,11 @@ cp -n inventories/example.yml inventories/site.yml
 | `pbs_exec` | `/opt/pbs` | 실행 노드의 PBS 바이너리 경로 |
 | `pbs_primary_exec` | `pbs_exec`와 같은 값 | Primary에서 qstat, qmgr, pbsnodes를 실행하는 경로의 상위 디렉터리 |
 | `pbs_home` | `/var/spool/pbs` | 실행 노드의 로컬 데이터와 pbs_environment |
-| `pbs_timezone` | `Asia/Seoul` | 실행 노드 시간대, PBS 환경과 백업 폴더의 시각 |
+| `pbs_backup_root` | `/var/backups/pbs-ansible` | 각 호스트의 설정 백업 경로 |
+| `pbs_group` | `pbs_user`와 같은 이름 | 실행 계정의 기본 그룹 |
+
+예를 들어 실행 계정이 `pbsworks`이고 기본 그룹이 `hpcusers`이면 `pbs_group: hpcusers`를 지정합니다.
+`pbs_gid`는 해당 그룹의 숫자 ID입니다.
 
 실행 노드에만 별도 경로를 쓰려면 기존 Primary 경로도 명시하세요.
 예를 들어 `pbs_exec: /srv/pbs`와 `pbs_primary_exec: /opt/pbs`를 함께 지정합니다.
@@ -59,7 +65,6 @@ PBS Execution 패키지인지, 설정한 PBS 버전 및 실행 노드의 배포�
 
 한 번에 한 대만 지정하세요. 단계별로 결과를 확인합니다.
 아래 예시의 실행 노드는 `worker03`입니다.
-기존 Worker와 사양을 맞추려면 4 OCPU(8 vCPU), 메모리 16GB, 부트 볼륨 100GB를 권장합니다.
 
 ### 1. 사전 점검
 
@@ -69,7 +74,7 @@ ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 --ch
 
 기존 PBS Server·Client 또는 다른 빌드의 실행 패키지가 설치돼 있으면 중단합니다.
 신규 설치 시 PBS 설정 파일이나 설치 디렉터리가 남아 있거나 실행 노드와 이름이 정확히 같은 vnode가 등록돼 있어도 중단합니다.
-실행 계정이 이미 있으면 UID와 기본 GID를 검사합니다.
+실행 노드에 지정한 시간대가 없거나 기존 사용자·그룹의 이름과 ID가 인벤토리와 충돌하면 중단합니다.
 호스트명·IP 충돌과 설치 패키지의 의존성은 해당 변경 단계에서 다시 검사합니다.
 
 ### 2. PBS 서버에서 실행 노드 이름 확인 및 등록
@@ -108,7 +113,8 @@ ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e p
 - 실행 노드의 PBS_HOME은 로컬 경로이며 기본값은 `/var/spool/pbs`입니다. 서버 HA 공유 디스크는 연결하지 않습니다.
 - 설치본을 Primary에서 제어 머신의 임시 폴더를 거쳐 실행 노드로 전송합니다. SHA-256, 패키지명, 빌드, 아키텍처와 rpm -i --test 결과를 검사합니다.
 - RPM이 만든 pbs.conf와 pbs_environment에서 관리하는 값만 맞춥니다. 실행 중인 PBS의 설정은 바꾸지 않습니다.
-- 동일한 UID·GID의 로컬 실행 계정을 만듭니다. 공유 HOME, 사용자 SSH 인증, 결과 파일 전송은 별도 구성입니다.
+- 기본 그룹과 실행 계정이 없으면 생성합니다. 기존 사용자와 그룹은 이름과 ID가 일치하면 그대로 사용합니다.
+  공유 HOME, 사용자 SSH 인증, 결과 파일 전송은 별도 구성입니다.
 
 ### 4. 기동과 등록
 
@@ -143,7 +149,8 @@ free 확인이 지연되면 상태와 버전, 배정된 Job 및 MoM 로그를 �
 
 ## 백업과 복구
 
-- 변경 호스트에서 출력한 `/home/rocky/backup/mom-대상-날짜-시각-접미사/`를 확인합니다. 백업 루트는 pbs_backup_root로 지정할 수 있습니다.
+- 각 호스트가 출력한 백업 경로를 확인합니다. 기본 경로는 `/var/backups/pbs-ansible/mom-대상-날짜-시각-접미사/`입니다.
+  다른 위치를 쓰려면 `pbs_backup_root`에 절대 경로를 지정하세요.
 - 설치 전후 설정 파일은 원래 경로 구조로, vnode 목록은 nodes.before.qmgr로 보관합니다. 전체 qmgr 출력을 일괄 재실행하지 마세요.
 - 복구 시 신규 배치를 먼저 차단하고 작업·예약이 없는지 확인합니다. 승인 후 이번에 추가한 vnode와 서비스만 정리합니다.
 - 기존 설정은 원본과 비교한 뒤 이번 변경만 복원합니다. OS 시간대·호스트명과 자동 시작 여부도 확인합니다. 사용자 HOME과 PBS 데이터는 자동 삭제하지 않습니다.
@@ -170,7 +177,8 @@ ansible-playbook -i inventories/example.yml tests/validation.yml
 ansible-playbook -i inventories/example.yml tests/rpm.yml
 ```
 
-입력 테스트는 잘못된 경로나 승인 누락을 거부하는지 확인합니다.
+입력 테스트는 잘못된 경로·시간대·그룹명과 승인 누락을 거부하는지 확인합니다.
+사용자명과 기본 그룹명이 다를 때 그룹 생성과 재사용, 기존 GID 충돌 시 중단을 확인합니다.
 신규 설치 테스트에서는 이름이 같은 vnode가 있으면 설치를 차단하고, 이름이 비슷한 다른 vnode만 있으면 설치를 진행합니다.
 
 등록 및 RPM 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.

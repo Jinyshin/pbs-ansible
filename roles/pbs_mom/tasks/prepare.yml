@@ -37,7 +37,7 @@
 
 - name: 실행 그룹 생성
   ansible.builtin.group:
-    name: "{{ pbs_user }}"
+    name: "{{ pbs_group }}"
     gid: "{{ pbs_gid }}"
   when: identities.results[2].rc == 2
 
@@ -45,7 +45,7 @@
   ansible.builtin.user:
     name: "{{ pbs_user }}"
     uid: "{{ pbs_uid }}"
-    group: "{{ pbs_user }}"
+    group: "{{ pbs_group }}"
     shell: /bin/bash
     create_home: true
   when: identities.results[0].rc == 2

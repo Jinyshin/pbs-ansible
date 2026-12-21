@@ -16,9 +16,12 @@
       - pbs_exec is match(absolute_path)
       - pbs_home is match(absolute_path)
       - pbs_primary_exec is match(absolute_path)
+      - pbs_backup_root is match(absolute_path)
+      - pbs_timezone | default('') is match('^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\Z')
       - pbs_exec != pbs_home
       - pbs_uid | int >= 1000 and pbs_gid | int >= 1000
       - pbs_user is match('^[a-z_][a-z0-9_-]*$')
+      - pbs_group is match('^[a-z_][a-z0-9_-]*\Z')
       - pbs_stage != 'hosts' or (pbs_allow_server_hosts | default(false) | bool)
       - pbs_stage != 'register' or (pbs_activate | bool)
       - pbs_stage != 'release' or (pbs_release | bool)

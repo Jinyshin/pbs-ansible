@@ -21,6 +21,10 @@ def prepare(target, rpm=False):
                 isolate(task.get(section, []))
             if 'ansible.builtin.setup' in task:
                 task['when'] = False  # Use synthetic facts from the play.
+            if task.get('register') == 'timezone_file':
+                task['ansible.builtin.stat']['path'] = str(target / 'zones') + '/{{ pbs_timezone }}'
+            if task.get('register') == 'identities':
+                task['environment'] = {'MOCK_WORKER': '1'}
             if task.get('register') == 'existing_paths':
                 task['ansible.builtin.stat']['path'] = str(target / 'empty') + '{{ item }}'
             if 'ansible.builtin.systemd_service' in task:
@@ -39,12 +43,23 @@ def prepare(target, rpm=False):
 
     files = ('main', 'verify_server_hosts', 'prepare', 'hosts', 'backup', 'register', 'verify_address', 'verify_vnode')
     if rpm:
-        files = ('inspect', 'verify_rpm', 'install', 'config', 'backup')
+        files = ('inspect', 'verify_rpm', 'prepare', 'install', 'config', 'backup')
     for name in files:
         text = (source / (name + '.yml')).read_text().replace('/etc/hosts', str(target / 'hosts'))
         text = text.replace('/etc/pbs.conf', str(target / 'pbs.conf'))
         tasks = yaml.safe_load(text)
-        if name == 'prepare':
+        if name == 'prepare' and rpm:
+            # Record account creation arguments without running either system module.
+            accounts = []
+            for task in tasks:
+                for module, keys in [('group', ['name', 'gid']), ('user', ['name', 'uid', 'group'])]:
+                    args = task.get('ansible.builtin.' + module)
+                    if args:
+                        accounts.append({'when': task['when'], 'ansible.builtin.command': {
+                            'argv': [module] + [args[k] for k in keys]}})
+            assert len(accounts) == 2
+            tasks = accounts
+        elif name == 'prepare':
             # Keep only the worker's hosts task. Never run OS or package changes.
             tasks = [t for t in tasks if t.get('ansible.builtin.include_tasks') == 'hosts.yml']
             assert len(tasks) == 1
@@ -52,6 +67,8 @@ def prepare(target, rpm=False):
         isolate(tasks)
         (target / (name + '.yml')).write_text(yaml.safe_dump(tasks, allow_unicode=True, sort_keys=False))
     if rpm:
+        (target / 'zones/Asia').mkdir(parents=True)
+        (target / 'zones/Asia/Singapore').touch()
         (target / 'package.rpm').write_text('fixture')
         (target / 'home').mkdir()
         (target / 'home/pbs_environment').write_text('TZ=UTC\n')
@@ -101,7 +118,15 @@ def run(cmd, args):
             print(ip, 'DGRAM worker03')
             return 0
         if args[0] in ('passwd', 'group'):
-            print('pbsworks:x:1001:1001')
+            if case == 'new_group' and os.environ.get('MOCK_WORKER'):
+                return 2
+            if args[0] == 'passwd':
+                print('pbsworks:x:1001:1001')
+            else:
+                group = 'hpcusers' if case == 'existing_group' else 'pbsworks'
+                if args[1] not in (group, '1001'):
+                    return 2
+                print(f'{group}:x:1001:')
             return 0
         if args[0] == '-s':
             if case == 'alias':
@@ -137,7 +162,7 @@ def run(cmd, args):
         print('     comment = ansible-mom-' + ('other' if case == 'wrong_marker' else node))
         if case == 'busy':
             print('     jobs = 99.server/0')
-    elif cmd not in ('systemd', 'pgrep', 'qmgr'):
+    elif cmd not in ('systemd', 'pgrep', 'qmgr', 'group', 'user'):
         raise ValueError(cmd)
     return 0
 

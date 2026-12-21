@@ -5,14 +5,16 @@ all:
     pbs_primary: pbs-master
     pbs_secondary: pbs-second
     pbs_version: "2026.1.0.20260821184519"
+    pbs_timezone: UTC  # 실행 노드에 적용할 시간대를 지정합니다.
     # 선택 사항. 기본 경로와 다른 경우에만 지정합니다.
     # pbs_exec: /srv/pbs
     # pbs_primary_exec: /opt/pbs
     # pbs_home: /srv/pbs-data
-    # pbs_timezone: Asia/Seoul
+    # pbs_backup_root: /var/backups/pbs-ansible
     pbs_rpm_path: /path/to/pbspro-execution.rpm  # Primary의 절대 경로
     pbs_rpm_sha256: REPLACE_SHA256
     pbs_user: pbsworks
+    # pbs_group: hpcusers  # 생략하면 pbs_user와 같은 이름을 사용합니다.
     pbs_uid: 1001
     pbs_gid: 1001
   children:

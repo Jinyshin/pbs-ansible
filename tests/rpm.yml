@@ -26,7 +26,6 @@
             pbs_backup_root: "{{ sandbox.path }}/backups"
             pbs_home: "{{ sandbox.path }}/home"
             pbs_primary_exec: /srv/primary
-            pbs_timezone: Asia/Singapore
             private_ip: 10.0.0.33
         - ansible.builtin.assert:
             that:
@@ -38,6 +37,10 @@
             loop_var: scenario
             label: "{{ scenario.name }}"
           loop:
+            - {name: bad_zone, timezone: Invalid/Zone, error: '시간대를 찾을 수 없습니다'}
+            - {name: group_conflict, group: hpcusers, error: '기존 사용자와 그룹의 이름 및 ID 보호'}
+            - {name: existing_group, group: hpcusers, install: true}
+            - {name: new_group, group: hpcusers, install: true}
             - {name: stock, install: true}
             - {name: custom, install: true}
             - {name: installed}

@@ -1,6 +1,7 @@
 ---
 - ansible.builtin.set_fact:
     result_error: ""
+    pbs_timezone: "{{ scenario.timezone | default('Asia/Singapore') }}"
     pbs_exec: "{{ '/opt/pbs' if scenario.name == 'stock' else '/srv/pbs' }}"
     pbs_rpm_sha256: "{{ '0' * 64 if scenario.name == 'bad_hash' else 'fixture' | hash('sha256') }}"
 
@@ -10,6 +11,7 @@
     BL26_VERSION: "{{ pbs_version }}"
     MOCK_PRIMARY_EXEC: /srv/primary
   vars:
+    pbs_group: "{{ scenario.group | default(pbs_user) }}"
     ansible_facts:
       distribution: Rocky
       distribution_major_version: '9'
@@ -21,6 +23,7 @@
       memtotal_mb: 16384
   block:
     - ansible.builtin.include_tasks: "{{ sandbox.path }}/inspect.yml"
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/prepare.yml"
     - ansible.builtin.include_tasks: "{{ sandbox.path }}/install.yml"
       when: rpm_list.stdout == ''
     - name: RPM이 생성하는 설정 모의
@@ -49,7 +52,11 @@
       - (scenario.error in result_error) if scenario.error is defined else result_error == ''
       - calls.count('rpm -i ') == (2 if scenario.install | default(false) else 0)
       - calls.count('rpm -i --test ') == (1 if scenario.install | default(false) else 0)
-      - scenario.name != 'bad_hash' or not calls
+      - scenario.name not in ['bad_hash', 'bad_zone'] or not calls
+      - scenario.group is not defined or 'getent group hpcusers' in calls
+      - calls.count('group hpcusers 1001') == (1 if scenario.name == 'new_group' else 0)
+      - calls.count('user pbsworks 1001 hpcusers') == (1 if scenario.name == 'new_group' else 0)
+      - scenario.name != 'existing_group' or not (calls is search('(?m)^(user|group) '))
       - scenario.name != 'wrong_exec' or lookup('file', sandbox.path ~ '/pbs.conf') == 'PBS_EXEC=/previous/pbs'
       - scenario.name != 'installed' or rpm_list.stdout.endswith(' 7.el9 x86_64')
     fail_msg: "{{ result_error }} {{ calls }}"
