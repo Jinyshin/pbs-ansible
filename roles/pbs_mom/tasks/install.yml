@@ -37,11 +37,12 @@
       ansible.builtin.assert:
         that: received.stat.checksum == pbs_rpm_sha256
 
-    - name: 패키지 이름과 버전 확인
-      ansible.builtin.command: "rpm -qp --queryformat '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}' {{ staging.path }}/execution.rpm"
+    - name: 전송 후에도 승인한 RPM의 네 필드가 일치하는지 확인
+      ansible.builtin.command:
+        argv: [rpm, -qp, --queryformat, '%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n', "{{ staging.path }}/execution.rpm"]
       register: metadata
       changed_when: false
-      failed_when: metadata.rc != 0 or metadata.stdout != 'pbspro-execution ' ~ pbs_version ~ '-0.el9.x86_64'
+      failed_when: metadata.rc != 0 or metadata.stdout != source_header.stdout
 
     - name: RPM 실행
       environment:

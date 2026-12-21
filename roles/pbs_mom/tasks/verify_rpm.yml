@@ -1,0 +1,43 @@
+---
+- name: Primary의 설치본 해시 확인
+  ansible.builtin.stat:
+    path: "{{ pbs_rpm_path }}"
+    checksum_algorithm: sha256
+  register: source_rpm
+  delegate_to: "{{ pbs_primary }}"
+
+- name: 검토된 설치본만 허용
+  ansible.builtin.assert:
+    that: source_rpm.stat.checksum | default('') == pbs_rpm_sha256
+
+- name: Primary의 승인된 RPM에서 이름, 버전, 릴리스, 아키텍처 조회
+  ansible.builtin.command:
+    argv: [rpm, -qp, --queryformat, '%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n', "{{ pbs_rpm_path }}"]
+  delegate_to: "{{ pbs_primary }}"
+  register: source_header
+  changed_when: false
+  check_mode: false
+
+- name: 실행 노드와 호환되는 PBS Execution RPM인지 확인
+  vars:
+    fields: "{{ source_header.stdout.split() }}"
+  ansible.builtin.assert:
+    that:
+      - fields | length == 4
+      - fields[0] == 'pbspro-execution'
+      - fields[1] == pbs_version
+      - fields[2] is match('^[A-Za-z0-9_+.~^]+[.]el' ~ ansible_facts.distribution_major_version ~ '$')
+      - fields[3] == ansible_facts.architecture
+    fail_msg: "승인된 RPM의 이름, 버전, 배포판 또는 아키텍처가 맞지 않습니다. {{ source_header.stdout }}"
+
+- name: 기존 PBS 패키지 확인
+  ansible.builtin.command:
+    argv: [rpm, -qa, --queryformat, '%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n', 'pbspro-*', 'openpbs-*']
+  changed_when: false
+  check_mode: false
+  register: rpm_list
+
+- name: 기존 패키지는 승인한 실행 RPM과 릴리스까지 같아야 함
+  ansible.builtin.assert:
+    that: rpm_list.stdout_lines in [[], [source_header.stdout]]
+    fail_msg: "기존 PBS 패키지 {{ rpm_list.stdout_lines }}가 설치본 {{ source_header.stdout }}과 다릅니다."

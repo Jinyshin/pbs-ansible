@@ -13,11 +13,8 @@
       - ansible_facts.service_mgr == 'systemd'
     fail_msg: 대상 VM과 인벤토리가 다릅니다.
 
-- name: 기존 PBS 패키지 확인
-  ansible.builtin.command: rpm -qa --queryformat "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n" "pbspro-*" "openpbs-*"
-  changed_when: false
-  check_mode: false
-  register: rpm_list
+- name: 설치본과 기존 패키지 검증
+  ansible.builtin.import_tasks: verify_rpm.yml
 
 - name: 기존 구성 또는 다른 역할의 노드 보호
   ansible.builtin.stat:
@@ -29,7 +26,6 @@
   ansible.builtin.assert:
     that:
       - ansible_facts.hostname not in groups['pbs_servers']
-      - rpm_list.stdout_lines in [[], ['pbspro-execution ' ~ pbs_version ~ '-0.el9.x86_64']]
       - not existing_paths.results[3].stat.exists and not existing_paths.results[4].stat.exists
       - rpm_list.stdout != '' or not (existing_paths.results | selectattr('stat.exists') | list)
       - pbs_stage not in ['register','release'] or rpm_list.stdout != ''
@@ -71,17 +67,6 @@
       - "vnode_list.stdout is not search('(?m)^create node k8s-' ~ inventory_hostname ~ '( |$)')"
       - "rpm_list.stdout != '' or vnode_list.stdout is not search('(?m)^create node ' ~ inventory_hostname ~ '( |$)')"
 
-- name: Primary의 설치본 해시 확인
-  ansible.builtin.stat:
-    path: "{{ pbs_rpm_path }}"
-    checksum_algorithm: sha256
-  register: source_rpm
-  delegate_to: "{{ pbs_primary }}"
-
-- name: 검토된 설치본만 허용
-  ansible.builtin.assert:
-    that: source_rpm.stat.checksum | default('') == pbs_rpm_sha256
-
 - name: Primary에서 실행 사용자와 ID 대조
   ansible.builtin.command: "getent passwd {{ pbs_user }}"
   delegate_to: "{{ pbs_primary }}"
@@ -113,4 +98,7 @@
 
 - name: 사전 점검 요약
   ansible.builtin.debug:
-    msg: "{{ ansible_facts.hostname }} / {{ ansible_facts.processor_vcpus }} vCPU / {{ ansible_facts.memtotal_mb }} MiB / {{ rpm_list.stdout | default('미설치', true) }}"
+    msg:
+      - "{{ ansible_facts.hostname }} / {{ ansible_facts.processor_vcpus }} vCPU / {{ ansible_facts.memtotal_mb }} MiB"
+      - "승인한 RPM {{ source_header.stdout }}"
+      - "기존 설치 {{ rpm_list.stdout | default('미설치', true) }}"
