@@ -1,0 +1,58 @@
+---
+- name: 실행 RPM 및 경로 모의 테스트
+  hosts: pbs_execution
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files: [../roles/pbs_mom/defaults/main.yml]
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'worker03'
+          - ansible_host == 'REPLACE_SSH_IP'
+          - ansible_connection == 'local'
+          - not ansible_check_mode
+    - ansible.builtin.tempfile:
+        state: directory
+      register: sandbox
+    - block:
+        - ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/mock.py", prepare_rpm, "{{ sandbox.path }}"]
+        - ansible.builtin.set_fact:
+            pbs_rpm_path: "{{ sandbox.path }}/package.rpm"
+            pbs_backup_root: "{{ sandbox.path }}/backups"
+            pbs_home: "{{ sandbox.path }}/home"
+            pbs_primary_exec: /srv/primary
+            pbs_timezone: Asia/Singapore
+            pbs_logical_vnode_prefix: batch.
+            private_ip: 10.0.0.33
+        - ansible.builtin.assert:
+            that:
+              - pbs_rpm_path == sandbox.path ~ '/package.rpm'
+              - pbs_home == sandbox.path ~ '/home'
+              - pbs_backup_root == sandbox.path ~ '/backups'
+        - ansible.builtin.include_tasks: rpm_case.yml
+          loop_control:
+            loop_var: scenario
+            label: "{{ scenario.name }}"
+          loop:
+            - {name: stock, install: true}
+            - {name: custom, install: true}
+            - {name: installed}
+            - {name: wrong_exec, error: '설치된 PBS_EXEC와'}
+            - {name: wrong_name, error: '승인된 RPM의 이름'}
+            - {name: bad_version, error: '승인된 RPM의 이름'}
+            - {name: bad_arch, error: '승인된 RPM의 이름'}
+            - {name: bad_os, error: '승인된 RPM의 이름'}
+            - {name: malformed, error: '승인된 RPM의 이름'}
+            - {name: old_release, error: '기존 PBS 패키지'}
+            - {name: prefix_collision, error: '논리 vnode'}
+            - {name: swapped, error: '전송 후에도 승인한 RPM'}
+            - {name: bad_hash, error: '검토된 설치본만 허용'}
+      always:
+        - ansible.builtin.file:
+            path: "{{ sandbox.path }}"
+            state: absent

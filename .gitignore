@@ -10,3 +10,13 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Site inputs and licensed software
+inventories/*
+!inventories/example.yml
+*.rpm
+*.key
+*.pem
+*.lic
+*.retry
+.ansible/

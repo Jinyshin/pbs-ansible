@@ -1,0 +1,45 @@
+---
+- name: 백업 루트 준비
+  ansible.builtin.file:
+    path: "{{ pbs_backup_root }}"
+    state: directory
+
+- name: 작업별 백업 폴더 생성
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ pbs_backup_root }}"
+    prefix: "mom-{{ backup_label }}-{{ lookup('pipe', 'TZ=' ~ (pbs_timezone | quote) ~ ' date +%Y%m%d-%H%M%S') }}-"
+  register: snapshot
+
+- name: 기존 파일 메타데이터와 함께 백업
+  ansible.builtin.command:
+    argv: [cp, -a, --parents, "{{ original }}", "{{ snapshot.path }}/"]
+  loop: "{{ backup_files }}"
+  loop_control:
+    loop_var: original
+  changed_when: true
+
+- name: 원본과 백업 대조
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import filecmp, os, sys
+        src, dst = sys.argv[1:]
+        if os.path.islink(src) or os.path.islink(dst):
+            same = (os.path.islink(src) and os.path.islink(dst)
+                    and os.readlink(src) == os.readlink(dst))
+        else:
+            same = filecmp.cmp(src, dst, shallow=False)
+        sys.exit(0 if same else 1)
+      - "{{ original }}"
+      - "{{ snapshot.path }}{{ original }}"
+  loop: "{{ backup_files }}"
+  loop_control:
+    loop_var: original
+  changed_when: false
+
+- name: 복구 경로 출력
+  ansible.builtin.debug:
+    var: snapshot.path

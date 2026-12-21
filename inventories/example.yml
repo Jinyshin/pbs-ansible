@@ -1,0 +1,26 @@
+all:
+  vars:
+    ansible_user: rocky
+    ansible_python_interpreter: /usr/bin/python3
+    pbs_primary: pbs-master
+    pbs_secondary: pbs-second
+    pbs_version: "2026.1.0.20260821184519"
+    # 선택 사항. 기본 경로와 다른 경우에만 지정합니다.
+    # pbs_exec: /srv/pbs
+    # pbs_primary_exec: /opt/pbs
+    # pbs_home: /srv/pbs-data
+    # pbs_timezone: Asia/Seoul
+    # pbs_logical_vnode_prefix: k8s-
+    pbs_rpm_path: /path/to/pbspro-execution.rpm  # Primary의 절대 경로
+    pbs_rpm_sha256: REPLACE_SHA256
+    pbs_user: pbsworks
+    pbs_uid: 1001
+    pbs_gid: 1001
+  children:
+    pbs_servers:
+      hosts:
+        pbs-master: {ansible_host: 192.0.2.10, private_ip: 10.0.0.10}
+        pbs-second: {ansible_host: 192.0.2.11, private_ip: 10.0.0.11}
+    pbs_execution:
+      hosts:
+        worker03: {ansible_host: REPLACE_SSH_IP, private_ip: REPLACE_PRIVATE_IP}

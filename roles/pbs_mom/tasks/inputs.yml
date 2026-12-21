@@ -1,0 +1,35 @@
+---
+- name: 대상과 실행 단계 제한
+  vars:
+    absolute_path: '^(/[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]*)+\Z'
+  ansible.builtin.assert:
+    that:
+      - pbs_stage in ['preflight', 'hosts', 'prepare', 'register', 'release']
+      - not ansible_check_mode or pbs_stage == 'preflight'
+      - groups['pbs_servers'] | sort == ([pbs_primary] + ([pbs_secondary] if pbs_secondary else [])) | sort
+      - ansible_play_hosts_all | length == 1
+      - inventory_hostname not in groups['pbs_servers']
+      - pbs_primary != pbs_secondary
+      - pbs_version is match('^[0-9]+([.][0-9]+){3}$')
+      - pbs_rpm_sha256 is match('^[a-f0-9]{64}$')
+      - pbs_rpm_path.startswith('/')
+      - pbs_exec is match(absolute_path)
+      - pbs_home is match(absolute_path)
+      - pbs_primary_exec is match(absolute_path)
+      - pbs_exec != pbs_home
+      - pbs_logical_vnode_prefix is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*\Z')
+      - pbs_uid | int >= 1000 and pbs_gid | int >= 1000
+      - pbs_user is match('^[a-z_][a-z0-9_-]*$')
+      - pbs_stage != 'hosts' or (pbs_allow_server_hosts | default(false) | bool)
+      - pbs_stage != 'register' or (pbs_activate | bool)
+      - pbs_stage != 'release' or (pbs_release | bool)
+    fail_msg: 인벤토리, 실행 단계와 변경 승인 변수를 확인하세요.
+
+- name: 호스트명과 IP 확인
+  ansible.builtin.assert:
+    that:
+      - item is match('^[a-z][a-z0-9-]{0,62}$')
+      - hostvars[item].ansible_host not in ['REPLACE_SSH_IP', 'localhost', '127.0.0.1']
+      - hostvars[item].private_ip is match('^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$')
+      - (groups['pbs_servers'] + groups['pbs_execution']) | map('extract', hostvars, 'private_ip') | list | unique | length == (groups['pbs_servers'] + groups['pbs_execution']) | length
+  loop: "{{ groups['pbs_servers'] + [inventory_hostname] }}"

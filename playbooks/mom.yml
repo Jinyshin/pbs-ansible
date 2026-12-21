@@ -1,0 +1,9 @@
+---
+- name: PBS 실행 노드 준비
+  hosts: pbs_execution
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - pbs_mom

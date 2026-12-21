@@ -1,0 +1,16 @@
+---
+- name: 입력 검사 실패 여부 확인
+  block:
+    - ansible.builtin.include_tasks: ../roles/pbs_mom/tasks/inputs.yml
+      vars:
+        pbs_exec: "{{ invalid.exec | default(_pbs_default_exec) }}"
+        pbs_home: "{{ invalid.home | default(_pbs_default_home) }}"
+        pbs_primary_exec: "{{ invalid.primary_exec | default(_pbs_default_exec) }}"
+        pbs_logical_vnode_prefix: "{{ invalid.prefix | default('k8s-') }}"
+        pbs_stage: "{{ invalid.stage }}"
+        pbs_rpm_sha256: "{{ invalid.checksum | default('a' * 64) }}"
+    - ansible.builtin.fail:
+        msg: 잘못된 입력이 통과했습니다.
+  rescue:
+    - ansible.builtin.assert:
+        that: ansible_failed_result.msg == '인벤토리, 실행 단계와 변경 승인 변수를 확인하세요.'

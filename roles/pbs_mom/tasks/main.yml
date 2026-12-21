@@ -1,0 +1,27 @@
+---
+- name: 입력 확인
+  ansible.builtin.import_tasks: inputs.yml
+
+- name: 설치 전 현재 상태 조회
+  ansible.builtin.import_tasks: inspect.yml
+
+- name: PBS 서버에서 실행 노드 이름 확인 및 등록
+  ansible.builtin.include_tasks: hosts.yml
+  loop: "{{ groups['pbs_servers'] }}"
+  loop_control:
+    loop_var: destination
+  vars:
+    peers: "{{ [inventory_hostname] }}"
+  when: pbs_stage == 'hosts'
+
+- name: 설치·등록·배치 허용 전 PBS 서버의 이름 해석 확인
+  ansible.builtin.import_tasks: verify_server_hosts.yml
+  when: pbs_stage in ['prepare', 'register', 'release']
+
+- name: 실행 노드 준비
+  ansible.builtin.include_tasks: prepare.yml
+  when: pbs_stage == 'prepare'
+
+- name: 등록 또는 배치 허용
+  ansible.builtin.include_tasks: register.yml
+  when: pbs_stage in ['register', 'release']

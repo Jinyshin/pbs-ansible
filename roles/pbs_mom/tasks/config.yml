@@ -1,0 +1,79 @@
+---
+- name: 관리할 설정 목록 생성
+  ansible.builtin.set_fact:
+    mom_config: "{{ base | combine(ha if pbs_secondary else {}) }}"
+  vars:
+    base:
+      PBS_SERVER: "{{ pbs_primary }}"
+      PBS_HOME: "{{ pbs_home }}"
+      PBS_START_SERVER: '0'
+      PBS_START_SCHED: '0'
+      PBS_START_COMM: '0'
+      PBS_START_MOM: '1'
+    ha:
+      PBS_PRIMARY: "{{ pbs_primary }}"
+      PBS_SECONDARY: "{{ pbs_secondary }}"
+
+- name: 단일 항목인지 검증
+  ansible.builtin.slurp:
+    src: /etc/pbs.conf
+  register: prior_conf
+  no_log: true
+
+# 설치 시 RPM이 결정하는 경로다. pbs.conf에서 사후 변경하지 않는다.
+- name: 이미 설치된 PBS_EXEC 경로 확인
+  ansible.builtin.assert:
+    that: >-
+      (prior_conf.content | b64decode | regex_findall('(?m)^PBS_EXEC=(.*)$')) == [pbs_exec]
+    fail_msg: "설치된 PBS_EXEC와 pbs_exec가 다릅니다. RPM 설치 경로를 확인하세요."
+
+- name: 중복 설정과 다른 클러스터의 기존 설정 보호
+  ansible.builtin.assert:
+    that:
+      - "(conf | regex_findall('(?m)^' ~ item.key ~ '=' ) | length) <= 1"
+      - "pbs_secondary | length > 0 or conf is not search('(?m)^PBS_(PRIMARY|SECONDARY)=')"
+      - "item.key not in ['PBS_SERVER','PBS_HOME','PBS_PRIMARY','PBS_SECONDARY'] or conf is not search('(?m)^' ~ item.key ~ '=') or (item.key ~ '=' ~ item.value) in conf.splitlines()"
+  vars:
+    conf: "{{ prior_conf.content | b64decode }}"
+  loop: "{{ mom_config | dict2items }}"
+
+- name: 설치 프로그램이 생성한 파일과 비교
+  ansible.builtin.lineinfile:
+    path: "{{ item.path }}"
+    regexp: "{{ item.pattern }}"
+    line: "{{ item.line }}"
+  loop: "{{ settings }}"
+  check_mode: true
+  register: comparison
+  vars:
+    settings: >-
+      {%- set lines = [] -%}
+      {%- for key, value in mom_config.items() -%}
+      {%- set _ = lines.append({'path':'/etc/pbs.conf','pattern':'^' ~ key ~ '=', 'line':key ~ '=' ~ value}) -%}
+      {%- endfor -%}
+      {{ lines + [{'path':pbs_home ~ '/pbs_environment','pattern':'^TZ=','line':'TZ=' ~ pbs_timezone}] }}
+
+- name: 준비되지 않은 노드의 기동 차단
+  ansible.builtin.assert:
+    that: not comparison.changed
+    fail_msg: prepare를 먼저 완료하세요. 실행 중인 노드 설정은 자동 변경하지 않습니다.
+  when: verify_only
+
+- name: 설정이 달라진 경우에만 백업 후 적용
+  when: not verify_only and comparison.changed
+  block:
+    - name: PBS 설정 백업
+      ansible.builtin.include_tasks: backup.yml
+      vars:
+        backup_label: pbs-config
+        backup_files: [/etc/pbs.conf, "{{ pbs_home }}/pbs_environment"]
+
+    - name: 필요한 설정만 갱신
+      ansible.builtin.lineinfile:
+        path: "{{ item.item.path }}"
+        regexp: "{{ item.item.pattern }}"
+        line: "{{ item.item.line }}"
+      loop: "{{ comparison.results }}"
+      loop_control:
+        label: "{{ item.item.line }}"
+      when: item.changed

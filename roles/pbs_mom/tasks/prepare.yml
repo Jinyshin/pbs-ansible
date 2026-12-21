@@ -1,0 +1,66 @@
+---
+- name: 시간대 확인
+  ansible.builtin.command: timedatectl show -p Timezone --value
+  changed_when: false
+  register: old_zone
+
+- name: 실행 중인 PBS 서비스 보호
+  ansible.builtin.command: systemctl show pbs.service -p ActiveState --value
+  changed_when: false
+  register: old_service
+  failed_when: old_service.rc != 0 or old_service.stdout != 'inactive'
+
+- name: 변경할 OS 설정 백업
+  ansible.builtin.include_tasks: backup.yml
+  vars:
+    backup_label: os
+    backup_files: [/etc/hostname, /etc/localtime]
+  when: ansible_facts.hostname != inventory_hostname or old_zone.stdout != pbs_timezone
+
+- name: 실행 노드의 짧은 호스트명 설정
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+    use: systemd
+  when: ansible_facts.hostname != inventory_hostname
+
+- name: 시간대 지정
+  ansible.builtin.command:
+    argv: [timedatectl, set-timezone, "{{ pbs_timezone }}"]
+  when: old_zone.stdout != pbs_timezone
+  changed_when: true
+
+- name: 실행 노드에서 서버와 자기 자신 해석
+  ansible.builtin.include_tasks: hosts.yml
+  vars:
+    destination: "{{ inventory_hostname }}"
+    peers: "{{ groups['pbs_servers'] + [inventory_hostname] }}"
+
+- name: 실행 그룹 생성
+  ansible.builtin.group:
+    name: "{{ pbs_user }}"
+    gid: "{{ pbs_gid }}"
+  when: identities.results[2].rc == 2
+
+- name: 로컬 실행 계정 생성
+  ansible.builtin.user:
+    name: "{{ pbs_user }}"
+    uid: "{{ pbs_uid }}"
+    group: "{{ pbs_user }}"
+    shell: /bin/bash
+    create_home: true
+  when: identities.results[0].rc == 2
+
+- name: 실행 패키지 설치
+  ansible.builtin.include_tasks: install.yml
+  when: rpm_list.stdout == ''
+
+- name: 승인 전 자동 시작 방지
+  ansible.builtin.systemd_service:
+    name: pbs.service
+    enabled: false
+    daemon_reload: "{{ rpm_list.stdout == '' }}"
+
+- name: PBS 설정 적용
+  ansible.builtin.include_tasks: config.yml
+  vars:
+    verify_only: false
