@@ -16,12 +16,10 @@
 - name: 설치본과 기존 패키지 검증
   ansible.builtin.import_tasks: verify_rpm.yml
 
-- name: 기존 구성 또는 다른 역할의 노드 보호
+- name: 기존 PBS 설정 파일과 설치 경로 확인
   ansible.builtin.stat:
     path: "{{ item }}"
-  loop: "{{ (fixed_paths + [pbs_exec, pbs_home, _pbs_default_exec, _pbs_default_home]) | unique | list }}"
-  vars:
-    fixed_paths: [/etc/pbs.conf, /etc/rancher/k3s, /var/lib/kubelet]
+  loop: "{{ ['/etc/pbs.conf', pbs_exec, pbs_home, _pbs_default_exec, _pbs_default_home] | unique | list }}"
   register: existing_paths
 
 - name: 신규 VM 또는 버전이 같은 실행 전용 노드만 허용
@@ -30,7 +28,6 @@
   ansible.builtin.assert:
     that:
       - ansible_facts.hostname not in groups['pbs_servers']
-      - found | intersect(['/etc/rancher/k3s', '/var/lib/kubelet']) | length == 0
       - rpm_list.stdout != '' or not found
       - pbs_stage not in ['register','release'] or rpm_list.stdout != ''
       - rpm_list.stdout == '' or ansible_facts.hostname == inventory_hostname
@@ -65,12 +62,11 @@
   delegate_to: "{{ pbs_primary }}"
   register: vnode_list
 
-- name: 논리 vnode와의 중복 등록 방지
+- name: 신규 설치 전 같은 이름의 vnode 중복 등록 방지
   ansible.builtin.assert:
     that:
-      - "vnode_list.stdout is not search('(?m)^create node ' ~ (pbs_logical_vnode_prefix | regex_escape) ~ inventory_hostname ~ '( |$)')"
       - "rpm_list.stdout != '' or vnode_list.stdout is not search('(?m)^create node ' ~ inventory_hostname ~ '( |$)')"
-    fail_msg: "논리 vnode 또는 같은 이름의 기존 vnode가 있습니다."
+    fail_msg: "{{ inventory_hostname }}와 같은 이름의 vnode가 이미 등록돼 있습니다."
 
 - name: Primary에서 실행 사용자와 ID 대조
   ansible.builtin.command: "getent passwd {{ pbs_user }}"

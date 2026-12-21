@@ -43,7 +43,6 @@ cp -n inventories/example.yml inventories/site.yml
 | `pbs_primary_exec` | `pbs_exec`와 같은 값 | Primary에서 qstat, qmgr, pbsnodes를 실행하는 경로의 상위 디렉터리 |
 | `pbs_home` | `/var/spool/pbs` | 실행 노드의 로컬 데이터와 pbs_environment |
 | `pbs_timezone` | `Asia/Seoul` | 실행 노드 시간대, PBS 환경과 백업 폴더의 시각 |
-| `pbs_logical_vnode_prefix` | `k8s-` | 같은 Worker의 논리 vnode 중복 등록 검사 |
 
 실행 노드에만 별도 경로를 쓰려면 기존 Primary 경로도 명시하세요.
 예를 들어 `pbs_exec: /srv/pbs`와 `pbs_primary_exec: /opt/pbs`를 함께 지정합니다.
@@ -68,7 +67,8 @@ PBS Execution 패키지인지, 설정한 PBS 버전 및 실행 노드의 배포�
 ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 --check
 ```
 
-기존 PBS Server·Client, 다른 빌드, 남아 있는 PBS 디렉터리, k3s·kubelet 경로, 같은 이름의 논리 vnode가 있으면 중단합니다.
+기존 PBS Server·Client 또는 다른 빌드의 실행 패키지가 설치돼 있으면 중단합니다.
+신규 설치 시 PBS 설정 파일이나 설치 디렉터리가 남아 있거나 실행 노드와 이름이 정확히 같은 vnode가 등록돼 있어도 중단합니다.
 실행 계정이 이미 있으면 UID와 기본 GID를 검사합니다.
 호스트명·IP 충돌과 설치 패키지의 의존성은 해당 변경 단계에서 다시 검사합니다.
 
@@ -152,7 +152,7 @@ free 확인이 지연되면 상태와 버전, 배정된 Job 및 MoM 로그를 �
 
 `playbooks/mom.yml`이 `roles/pbs_mom/`을 호출합니다.
 추후 Access와 Remote Desktop은 별도 플레이북과 역할로 추가할 수 있습니다.
-서버 설치, 라이선스, 큐, SELinux·방화벽 정책, Kubernetes 가입, AOE, cgroups 설정은 변경하지 않습니다.
+서버 설치, 라이선스, 큐, SELinux·방화벽 정책, AOE, cgroups 설정은 변경하지 않습니다.
 
 PBS Professional 2026.1.0 Big Book 기준입니다.
 
@@ -170,7 +170,8 @@ ansible-playbook -i inventories/example.yml tests/validation.yml
 ansible-playbook -i inventories/example.yml tests/rpm.yml
 ```
 
-입력 테스트는 잘못된 경로와 접두사, 승인 누락 등을 거부하는지 확인합니다.
+입력 테스트는 잘못된 경로나 승인 누락을 거부하는지 확인합니다.
+신규 설치 테스트에서는 이름이 같은 vnode가 있으면 설치를 차단하고, 이름이 비슷한 다른 vnode만 있으면 설치를 진행합니다.
 
 등록 및 RPM 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.
 외부 명령과 서비스 기동을 모의 처리하고 실제 역할의 조건, 재시도 및 hosts 파일 변경을 검사합니다.

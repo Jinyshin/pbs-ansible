@@ -77,10 +77,11 @@ def run(cmd, args):
         print('pbs-master')
     elif cmd == 'qstat':
         print('server_state = Active\nserver_host = pbs-master\npbs_version =', os.environ['BL26_VERSION'])
-    elif cmd == 'qmgr' and case == 'prefix_collision':
-        print('create node batch.worker03')
-    elif cmd == 'qmgr' and case == 'custom':
-        print('create node batchXworker03')  # A dot in the configured prefix must match literally.
+    elif cmd == 'qmgr' and case == 'same_vnode':
+        print(f'create node {node}')
+    elif cmd == 'qmgr' and case == 'other_vnodes':
+        print(f'create node batch-{node}')
+        print(f'create node {node}0')
     elif cmd == 'ip':
         print(f'2: eth0 inet {ip}/24')
     elif cmd == 'getent':

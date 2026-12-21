@@ -27,7 +27,6 @@
             pbs_home: "{{ sandbox.path }}/home"
             pbs_primary_exec: /srv/primary
             pbs_timezone: Asia/Singapore
-            pbs_logical_vnode_prefix: batch.
             private_ip: 10.0.0.33
         - ansible.builtin.assert:
             that:
@@ -49,7 +48,8 @@
             - {name: bad_os, error: '승인된 RPM의 이름'}
             - {name: malformed, error: '승인된 RPM의 이름'}
             - {name: old_release, error: '기존 PBS 패키지'}
-            - {name: prefix_collision, error: '논리 vnode'}
+            - {name: same_vnode, error: '같은 이름의 vnode가 이미 등록'}
+            - {name: other_vnodes, install: true}
             - {name: swapped, error: '전송 후에도 승인한 RPM'}
             - {name: bad_hash, error: '검토된 설치본만 허용'}
       always:
