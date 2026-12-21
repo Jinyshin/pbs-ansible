@@ -1,0 +1,49 @@
+---
+- name: "{{ scenario.name }} 입력 설정"
+  ansible.builtin.set_fact:
+    pbs_stage: "{{ scenario.stage }}"
+    vnode_list:
+      stdout: "{{ '' if scenario.create | default(false) else 'create node worker03\nset node worker03 comment = ansible-mom-worker03' }}"
+    result_error: ""
+
+- name: 새 노드로 초기화
+  ansible.builtin.copy:
+    dest: "{{ sandbox.path }}/hosts"
+    content: "127.0.0.1 localhost\n"
+  when: scenario.reset | default(false)
+
+- name: "{{ scenario.name }} 실행"
+  environment:
+    BL26_CASE: "{{ scenario.name }}"
+    BL26_VERSION: "{{ pbs_version }}"
+  block:
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/hosts.yml"
+      vars:
+        destination: "{{ inventory_hostname }}"
+        peers: ["{{ inventory_hostname }}"]
+      when: pbs_stage == 'prepare'
+
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/register.yml"
+      when: pbs_stage != 'prepare'
+  rescue:
+    - ansible.builtin.set_fact:
+        result_error: >-
+          {{ ansible_failed_result.msg ~ ' ' ~ (ansible_failed_result.results | default([])
+             | selectattr('msg', 'defined') | map(attribute='msg') | join(' ')) }}
+
+- name: "{{ scenario.name }} 결과 및 변경 횟수 확인"
+  vars:
+    calls: "{{ lookup('file', sandbox.path ~ '/' ~ scenario.name ~ '/calls') }}"
+    contents: "{{ lookup('file', sandbox.path ~ '/hosts') }}"
+  ansible.builtin.assert:
+    that:
+      - (scenario.error in result_error) if scenario.error is defined else result_error == ''
+      - calls.count('pbsnodes -v') == scenario.polls | default(0)
+      - calls.count('cp -a') == (scenario.added | default(false) | int)
+      - calls.count('systemd started') == (scenario.create | default(false) | int)
+      - calls.count('qmgr -c create node worker03 state=offline,') == (scenario.create | default(false) | int)
+      - calls.count('qmgr -c set node worker03 state-=offline') == (scenario.release | default(false) | int)
+      - calls.count('qmgr ') == ((scenario.create | default(false) | int) + (scenario.release | default(false) | int))
+      - contents.splitlines()[0] == '127.0.0.1 localhost'
+      - contents.count('10.0.0.33 worker03') == (0 if scenario.name in ['normal', 'conflict', 'alias'] else 1)
+    fail_msg: "{{ scenario.name }} {{ result_error }} {{ calls }}"

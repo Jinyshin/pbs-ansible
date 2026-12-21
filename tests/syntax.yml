@@ -1,0 +1,15 @@
+---
+- name: 모든 단계의 정적 문법 확인
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.meta: end_play
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/main.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/prepare.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/hosts.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/backup.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/install.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/config.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/register.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/verify_address.yml
+    - ansible.builtin.import_tasks: ../roles/pbs_mom/tasks/verify_vnode.yml

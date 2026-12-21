@@ -1,0 +1,68 @@
+---
+- name: 실행 노드 등록 모의 테스트
+  hosts: pbs_execution
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files: [../roles/pbs_mom/defaults/main.yml]
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    identities:
+      results: [{rc: 0}]
+  tasks:
+    - name: 예시 인벤토리로만 실행
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'worker03'
+          - ansible_host == 'REPLACE_SSH_IP'
+          - not ansible_check_mode
+
+    - ansible.builtin.set_fact:
+        private_ip: 10.0.0.33
+        pbs_vnode_retries: 2
+        pbs_vnode_delay: 0
+
+    - ansible.builtin.tempfile:
+        state: directory
+      register: sandbox
+
+    - block:
+        - ansible.builtin.set_fact:
+            pbs_backup_root: "{{ sandbox.path }}/backups"
+        - ansible.builtin.assert:
+            that:
+              - pbs_backup_root == sandbox.path ~ '/backups'
+              - ansible_connection == 'local'
+
+        - name: 임시 디렉터리로 hosts 파일과 외부 명령 격리
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/mock.py", prepare, "{{ sandbox.path }}"]
+
+        - name: 주소 및 등록 시나리오 확인
+          ansible.builtin.include_tasks: case.yml
+          loop_control:
+            loop_var: scenario
+            label: "{{ scenario.name }}"
+          loop:
+            - {name: normal, stage: prepare}
+            - {name: conflict, stage: prepare, error: "기존 IP"}
+            - {name: alias, stage: prepare, error: "항목이 이미 있습니다"}
+            - {name: ipv6, stage: prepare, added: true}
+            - {name: again, stage: prepare}
+            - {name: missing, stage: prepare, reset: true, added: true}
+            - {name: stuck, stage: prepare, reset: true, error: "자기 이름 해석 실패", added: true}
+            - {name: before_start, stage: register, error: "자기 이름 해석 실패"}
+            - {name: delayed, stage: register, polls: 2, create: true}
+            - {name: timeout, stage: register, polls: 3, create: true, error: "state-unknown,offline"}
+            - {name: wrong_version, stage: release, polls: 3, error: "2024.1.3"}
+            - {name: wrong_mom, stage: release, polls: 1, error: "Mom = other"}
+            - {name: wrong_marker, stage: release, polls: 1, error: "ansible-mom-other"}
+            - {name: busy, stage: release, polls: 1, error: "jobs ="}
+            - {name: free, stage: register, polls: 2}
+            - {name: after_release, stage: release, polls: 4, release: true, error: "state = down"}
+            - {name: release, stage: release, polls: 2, release: true}
+      always:
+        - ansible.builtin.file:
+            path: "{{ sandbox.path }}"
+            state: absent

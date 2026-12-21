@@ -1,0 +1,31 @@
+---
+- name: 가상 인벤토리 입력과 승인 절차 테스트 (SSH 없음)
+  hosts: pbs_execution
+  connection: local
+  gather_facts: false
+  vars_files: [../roles/pbs_mom/defaults/main.yml]
+  vars:
+    pbs_secondary: pbs-second
+    pbs_rpm_sha256: "{{ 'a' * 64 }}"
+    private_ip: 10.0.0.33
+    ansible_host: 192.0.2.33
+  tasks:
+    - name: 테스트용 주소 대입
+      ansible.builtin.set_fact:
+        private_ip: 10.0.0.33
+        ansible_host: 192.0.2.33
+        pbs_secondary: pbs-second
+
+    - name: 올바른 값으로 사전 점검
+      ansible.builtin.include_tasks: ../roles/pbs_mom/tasks/inputs.yml
+
+    - name: 승인 없는 변경과 잘못된 입력 차단
+      ansible.builtin.include_tasks: reject.yml
+      loop:
+        - {stage: hosts}
+        - {stage: register}
+        - {stage: release}
+        - {stage: typo}
+        - {stage: prepare, checksum: invalid}
+      loop_control:
+        loop_var: invalid
