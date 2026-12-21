@@ -16,6 +16,12 @@
         ansible_host: 192.0.2.33
         pbs_secondary: pbs-second
 
+    - name: 기본 그룹과 백업 경로 확인
+      ansible.builtin.assert:
+        that:
+          - pbs_group == pbs_user
+          - pbs_backup_root == '/var/backups/pbs-ansible'
+
     - name: 올바른 값으로 사전 점검
       ansible.builtin.include_tasks: ../roles/pbs_mom/tasks/inputs.yml
 
@@ -31,6 +37,9 @@
         - {stage: prepare, home: /srv/../pbs}
         - {stage: prepare, primary_exec: /}
         - {stage: prepare, home: /opt/pbs}
-        - {stage: prepare, prefix: '.*'}
+        - {stage: prepare, backup: ../backup}
+        - {stage: prepare, timezone: ''}
+        - {stage: prepare, timezone: ../UTC}
+        - {stage: prepare, group: 'bad group'}
       loop_control:
         loop_var: invalid

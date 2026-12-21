@@ -13,15 +13,25 @@
       - ansible_facts.service_mgr == 'systemd'
     fail_msg: 대상 VM과 인벤토리가 다릅니다.
 
+- name: 실행 노드에서 사용할 수 있는 시간대인지 확인
+  ansible.builtin.stat:
+    path: "/usr/share/zoneinfo/{{ pbs_timezone }}"
+    follow: true
+    get_checksum: false
+  register: timezone_file
+
+- name: 알 수 없는 시간대 차단
+  ansible.builtin.assert:
+    that: timezone_file.stat.isreg | default(false)
+    fail_msg: "실행 노드에서 지정한 시간대를 찾을 수 없습니다. {{ pbs_timezone }}"
+
 - name: 설치본과 기존 패키지 검증
   ansible.builtin.import_tasks: verify_rpm.yml
 
-- name: 기존 구성 또는 다른 역할의 노드 보호
+- name: 기존 PBS 설정 파일과 설치 경로 확인
   ansible.builtin.stat:
     path: "{{ item }}"
-  loop: "{{ (fixed_paths + [pbs_exec, pbs_home, _pbs_default_exec, _pbs_default_home]) | unique | list }}"
-  vars:
-    fixed_paths: [/etc/pbs.conf, /etc/rancher/k3s, /var/lib/kubelet]
+  loop: "{{ ['/etc/pbs.conf', pbs_exec, pbs_home, _pbs_default_exec, _pbs_default_home] | unique | list }}"
   register: existing_paths
 
 - name: 신규 VM 또는 버전이 같은 실행 전용 노드만 허용
@@ -30,7 +40,6 @@
   ansible.builtin.assert:
     that:
       - ansible_facts.hostname not in groups['pbs_servers']
-      - found | intersect(['/etc/rancher/k3s', '/var/lib/kubelet']) | length == 0
       - rpm_list.stdout != '' or not found
       - pbs_stage not in ['register','release'] or rpm_list.stdout != ''
       - rpm_list.stdout == '' or ansible_facts.hostname == inventory_hostname
@@ -65,12 +74,11 @@
   delegate_to: "{{ pbs_primary }}"
   register: vnode_list
 
-- name: 논리 vnode와의 중복 등록 방지
+- name: 신규 설치 전 같은 이름의 vnode 중복 등록 방지
   ansible.builtin.assert:
     that:
-      - "vnode_list.stdout is not search('(?m)^create node ' ~ (pbs_logical_vnode_prefix | regex_escape) ~ inventory_hostname ~ '( |$)')"
       - "rpm_list.stdout != '' or vnode_list.stdout is not search('(?m)^create node ' ~ inventory_hostname ~ '( |$)')"
-    fail_msg: "논리 vnode 또는 같은 이름의 기존 vnode가 있습니다."
+    fail_msg: "{{ inventory_hostname }}와 같은 이름의 vnode가 이미 등록돼 있습니다."
 
 - name: Primary에서 실행 사용자와 ID 대조
   ansible.builtin.command: "getent passwd {{ pbs_user }}"
@@ -85,18 +93,24 @@
   loop:
     - "passwd {{ pbs_user }}"
     - "passwd {{ pbs_uid }}"
-    - "group {{ pbs_user }}"
+    - "group {{ pbs_group }}"
     - "group {{ pbs_gid }}"
   register: identities
   changed_when: false
   check_mode: false
   failed_when: identities.rc not in [0, 2]
 
-- name: 기존 계정의 ID 변경 금지
+- name: 기존 사용자와 그룹의 이름 및 ID 보호
+  vars:
+    is_group: "{{ item.item.startswith('group ') }}"
+    fields: "{{ item.stdout.split(':') }}"
   ansible.builtin.assert:
     that:
-      - item.rc == 2 or (item.stdout.split(':')[0] == pbs_user and item.stdout.split(':')[2] == (pbs_gid if item.item.startswith('group') else pbs_uid) | string)
-      - item.rc == 2 or item.item.startswith('group') or item.stdout.split(':')[3] == pbs_gid | string
+      - fields[0] == (pbs_group if is_group else pbs_user)
+      - fields[2] == (pbs_gid if is_group else pbs_uid) | string
+      - is_group or fields[3] == pbs_gid | string
+    fail_msg: "기존 사용자 또는 그룹이 인벤토리와 다릅니다. {{ item.item }}"
+  when: item.rc == 0
   loop: "{{ identities.results }}"
   loop_control:
     label: "{{ item.item }}"
