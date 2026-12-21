@@ -33,6 +33,29 @@ cp -n inventories/example.yml inventories/site.yml
 서버의 기존 실행 사용자 이름과 UID·GID를 확인하고 설치본 경로와 해시를 채웁니다.
 실제 인벤토리와 RPM은 커밋하지 않습니다.
 
+### 환경별 설정
+
+아래 항목은 필요할 때 `inventories/site.yml`의 `all.vars`에서 재정의합니다.
+
+| 변수 | 기본값 | 적용 범위 |
+|---|---|---|
+| `pbs_exec` | `/opt/pbs` | 실행 노드의 PBS 바이너리 경로 |
+| `pbs_primary_exec` | `pbs_exec`와 같은 값 | Primary에서 qstat, qmgr, pbsnodes를 실행하는 경로의 상위 디렉터리 |
+| `pbs_home` | `/var/spool/pbs` | 실행 노드의 로컬 데이터와 pbs_environment |
+| `pbs_timezone` | `Asia/Seoul` | 실행 노드 시간대, PBS 환경과 백업 폴더의 시각 |
+| `pbs_logical_vnode_prefix` | `k8s-` | 같은 Worker의 논리 vnode 중복 등록 검사 |
+
+실행 노드에만 별도 경로를 쓰려면 기존 Primary 경로도 명시하세요.
+예를 들어 `pbs_exec: /srv/pbs`와 `pbs_primary_exec: /opt/pbs`를 함께 지정합니다.
+경로는 공백과 상위 디렉터리 참조가 없는 절대 경로를 사용합니다.
+신규 설치 때 실행 경로가 기본값과 다르면 RPM 검사와 설치에 같은 `--prefix`를 적용합니다.
+설치 후에는 RPM이 기록한 PBS_EXEC와 설정값이 다르면 중단합니다. 기존 설치를 옮기지 않습니다.
+
+릴리스 번호는 입력할 필요가 없습니다.
+SHA-256이 일치하는 Primary의 RPM 헤더에서 패키지명, 버전, 릴리스, 아키텍처를 읽습니다.
+PBS Execution 패키지인지, 설정한 PBS 버전 및 실행 노드의 배포판과 아키텍처에 맞는지 확인합니다.
+기존 설치본과 전송한 파일은 릴리스까지 대조합니다. 지원 범위는 Rocky Linux 9 x86_64입니다.
+
 ## 실행
 
 한 번에 한 대만 지정하세요. 단계별로 결과를 확인합니다.
@@ -68,7 +91,7 @@ ansible-playbook -i inventories/site.yml playbooks/mom.yml --limit worker03 -e p
   이름을 찾지 못하거나 링크 로컬 IPv6가 먼저 나오면 기존 매핑을 확인하고 /etc/hosts를 백업한 뒤 사설 IPv4를 추가합니다.
   다른 IPv4, 기존 파일 항목과의 충돌, 변경 후에도 잘못된 조회 순서가 있으면 중단합니다.
   올바른 IPv4가 우선하면 IPv6 주소가 뒤에 있어도 설정을 유지합니다.
-- 실행 노드의 PBS_HOME은 로컬 /var/spool/pbs입니다. 서버 HA 공유 디스크는 연결하지 않습니다.
+- 실행 노드의 PBS_HOME은 로컬 경로이며 기본값은 `/var/spool/pbs`입니다. 서버 HA 공유 디스크는 연결하지 않습니다.
 - 설치본을 Primary에서 제어 머신의 임시 폴더를 거쳐 실행 노드로 전송합니다. SHA-256, 패키지명, 빌드, 아키텍처와 rpm -i --test 결과를 검사합니다.
 - RPM이 만든 pbs.conf와 pbs_environment에서 관리하는 값만 맞춥니다. 실행 중인 PBS의 설정은 바꾸지 않습니다.
 - 동일한 UID·GID의 로컬 실행 계정을 만듭니다. 공유 HOME, 사용자 SSH 인증, 결과 파일 전송은 별도 구성입니다.
@@ -119,7 +142,7 @@ free 확인이 지연되면 상태와 버전, 배정된 Job 및 MoM 로그를 �
 
 PBS Professional 2026.1.0 Big Book 기준입니다.
 
-- Installation & Upgrade Guide §2.1.2.5 IG-8, §2.1.3.4 IG-9, §3.5.2.4.i IG-28, §3.5.2.4.vi IG-29
+- Installation & Upgrade Guide §2.1.2.5 IG-8, §2.1.3.4 IG-9, §3.5.2.2 표 3-3 IG-26, §3.5.2.4.i IG-28, §3.5.2.4.vi IG-29
 - Administrator’s Guide §3.3.3 AG-45~46, §11.2.5.3.iv AG-409~410, §12.5.1 AG-464~465
 
 - Reference Guide §3.2 RG-248. 서버와 Secondary는 MoM이 자동으로 허용하므로 mom_priv/config에 $clienthost를 추가하지 않습니다.
@@ -130,11 +153,13 @@ PBS Professional 2026.1.0 Big Book 기준입니다.
 ansible-playbook -i inventories/example.yml tests/syntax.yml --syntax-check
 ansible-playbook -i inventories/example.yml tests/inputs.yml
 ansible-playbook -i inventories/example.yml tests/validation.yml
+ansible-playbook -i inventories/example.yml tests/rpm.yml
 ```
 
-입력 테스트는 잘못된 5개 입력의 거부를 확인합니다.
-정상 결과는 마지막 줄의 failed=0, rescued=5입니다.
+입력 테스트는 잘못된 경로와 접두사, 승인 누락 등을 거부하는지 확인합니다.
 
-등록 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.
+등록 및 RPM 테스트는 예시 인벤토리와 로컬 임시 폴더만 사용합니다.
 외부 명령과 서비스 기동을 모의 처리하고 실제 역할의 조건, 재시도 및 hosts 파일 변경을 검사합니다.
 의도한 거부 시나리오도 실패 메시지가 출력됩니다. 마지막의 `failed=0`과 각 시나리오 검증 결과를 확인합니다.
+
+RPM 테스트에서 `7.el9`는 릴리스 번호 변경을 가정한 모의 값입니다. 실제 RPM을 설치하지 않습니다.
