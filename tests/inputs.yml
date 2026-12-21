@@ -27,5 +27,10 @@
         - {stage: release}
         - {stage: typo}
         - {stage: prepare, checksum: invalid}
+        - {stage: prepare, exec: relative/path}
+        - {stage: prepare, home: /srv/../pbs}
+        - {stage: prepare, primary_exec: /}
+        - {stage: prepare, home: /opt/pbs}
+        - {stage: prepare, prefix: '.*'}
       loop_control:
         loop_var: invalid

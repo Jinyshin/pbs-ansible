@@ -20,6 +20,7 @@
 
     - ansible.builtin.set_fact:
         private_ip: 10.0.0.33
+        pbs_primary_exec: /srv/test-primary
         pbs_vnode_retries: 2
         pbs_vnode_delay: 0
 

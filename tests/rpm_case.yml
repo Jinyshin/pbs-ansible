@@ -1,0 +1,63 @@
+---
+- ansible.builtin.set_fact:
+    result_error: ""
+    pbs_exec: "{{ '/opt/pbs' if scenario.name == 'stock' else '/srv/pbs' }}"
+    pbs_rpm_sha256: "{{ '0' * 64 if scenario.name == 'bad_hash' else 'fixture' | hash('sha256') }}"
+
+- name: "{{ scenario.name }} 설치본 검증"
+  environment:
+    BL26_CASE: "{{ scenario.name }}"
+    BL26_VERSION: "{{ pbs_version }}"
+    MOCK_PRIMARY_EXEC: /srv/primary
+  vars:
+    ansible_facts:
+      distribution: Rocky
+      distribution_major_version: '9'
+      architecture: x86_64
+      hostname: worker03
+      all_ipv4_addresses: [10.0.0.33]
+      service_mgr: systemd
+      processor_vcpus: 8
+      memtotal_mb: 16384
+  block:
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/inspect.yml"
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/install.yml"
+      when: rpm_list.stdout == ''
+    - name: RPM이 생성하는 설정 모의
+      ansible.builtin.copy:
+        dest: "{{ sandbox.path }}/pbs.conf"
+        content: "PBS_EXEC={{ pbs_exec }}\n"
+      when: scenario.install | default(false)
+    - name: 기존 설치 경로가 다른 노드 모의
+      ansible.builtin.copy:
+        dest: "{{ sandbox.path }}/pbs.conf"
+        content: "PBS_EXEC=/previous/pbs\n"
+      when: scenario.name == 'wrong_exec'
+    - ansible.builtin.include_tasks: "{{ sandbox.path }}/config.yml"
+      vars:
+        verify_only: false
+      when: scenario.install | default(false) or scenario.name == 'wrong_exec'
+  rescue:
+    - ansible.builtin.set_fact:
+        result_error: "{{ ansible_failed_task.name }} {{ ansible_failed_result.msg | default('') }}"
+
+- name: "{{ scenario.name }} 검증 결과와 설치 횟수 확인"
+  vars:
+    calls: "{{ lookup('file', sandbox.path ~ '/' ~ scenario.name ~ '/calls', errors='ignore') | default('', true) }}"
+  ansible.builtin.assert:
+    that:
+      - (scenario.error in result_error) if scenario.error is defined else result_error == ''
+      - calls.count('rpm -i ') == (2 if scenario.install | default(false) else 0)
+      - calls.count('rpm -i --test ') == (1 if scenario.install | default(false) else 0)
+      - scenario.name != 'bad_hash' or not calls
+      - scenario.name != 'wrong_exec' or lookup('file', sandbox.path ~ '/pbs.conf') == 'PBS_EXEC=/previous/pbs'
+      - scenario.name != 'installed' or rpm_list.stdout.endswith(' 7.el9 x86_64')
+    fail_msg: "{{ result_error }} {{ calls }}"
+
+- name: 설치 경로 및 시간대 확인
+  ansible.builtin.assert:
+    that:
+      - "('PBS_EXEC=' ~ pbs_exec) in lookup('file', sandbox.path ~ '/pbs.conf').splitlines()"
+      - "('PBS_HOME=' ~ pbs_home) in lookup('file', sandbox.path ~ '/pbs.conf').splitlines()"
+      - "lookup('file', pbs_home ~ '/pbs_environment') == 'TZ=Asia/Singapore'"
+  when: scenario.install | default(false)

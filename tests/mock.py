@@ -10,7 +10,7 @@ ip = '10.0.0.33'
 node = 'worker03'
 
 
-def prepare(target):
+def prepare(target, rpm=False):
     import yaml
     source = Path(__file__).resolve().parents[1] / 'roles/pbs_mom/tasks'
     mock = [sys.executable, str(Path(__file__).resolve())]
@@ -19,21 +19,36 @@ def prepare(target):
         for task in tasks:
             for section in ('block', 'rescue', 'always'):
                 isolate(task.get(section, []))
+            if 'ansible.builtin.setup' in task:
+                task['when'] = False  # Use synthetic facts from the play.
+            if task.get('register') == 'existing_paths':
+                task['ansible.builtin.stat']['path'] = str(target / 'empty') + '{{ item }}'
             if 'ansible.builtin.systemd_service' in task:
                 task['ansible.builtin.command'] = 'systemd ' + task.pop('ansible.builtin.systemd_service')['state']
             if 'ansible.builtin.command' in task:
                 cmd = task['ansible.builtin.command']
                 if isinstance(cmd, str):
                     task['ansible.builtin.command'] = {'cmd': shlex.join(mock) + ' ' + cmd}
+                elif isinstance(cmd['argv'], str):
+                    cmd['argv'] = '{{ ' + repr(mock) + ' + (' + cmd['argv'][2:-2] + ') }}'
                 else:
                     cmd['argv'] = mock + cmd['argv']
                 task['ansible.builtin.command']['chdir'] = str(target)
 
-    for name in ('hosts', 'backup', 'register', 'verify_address', 'verify_vnode'):
+    files = ('hosts', 'backup', 'register', 'verify_address', 'verify_vnode')
+    if rpm:
+        files = ('inspect', 'verify_rpm', 'install', 'config', 'backup')
+    for name in files:
         text = (source / (name + '.yml')).read_text().replace('/etc/hosts', str(target / 'hosts'))
+        text = text.replace('/etc/pbs.conf', str(target / 'pbs.conf'))
         tasks = yaml.safe_load(text)
         isolate(tasks)
         (target / (name + '.yml')).write_text(yaml.safe_dump(tasks, allow_unicode=True, sort_keys=False))
+    if rpm:
+        (target / 'package.rpm').write_text('fixture')
+        (target / 'home').mkdir()
+        (target / 'home/pbs_environment').write_text('TZ=UTC\n')
+        return
     # Registration starts after the existing PBS configuration has been checked.
     (target / 'config.yml').write_text('[]\n')
     (target / 'hosts').write_text('127.0.0.1 localhost\n')
@@ -46,9 +61,22 @@ def run(cmd, args):
     calls = target / 'calls'
     with calls.open('a') as log:
         print(cmd, *args, file=log)
-    if cmd == 'ip':
+    if cmd == 'rpm':
+        return simulate_rpm(case, args)
+    if cmd == 'hostname':
+        print('pbs-master')
+    elif cmd == 'qstat':
+        print('server_state = Active\nserver_host = pbs-master\npbs_version =', os.environ['BL26_VERSION'])
+    elif cmd == 'qmgr' and case == 'prefix_collision':
+        print('create node batch.worker03')
+    elif cmd == 'qmgr' and case == 'custom':
+        print('create node batchXworker03')  # A dot in the configured prefix must match literally.
+    elif cmd == 'ip':
         print(f'2: eth0 inet {ip}/24')
     elif cmd == 'getent':
+        if args[0] in ('passwd', 'group'):
+            print('pbsworks:x:1001:1001')
+            return 0
         if args[0] == '-s':
             if case == 'alias':
                 print('::1 localhost worker03')
@@ -88,8 +116,34 @@ def run(cmd, args):
     return 0
 
 
+def simulate_rpm(case, args):
+    if args[0] == '-i':
+        assert os.environ['PBS_SERVER'] == 'pbs-master'
+        assert Path(os.environ['PBS_HOME']).samefile(root / 'home')
+        expected = [] if case == 'stock' else ['--prefix', '/srv/pbs']
+        assert args[1:-1] == (['--test'] if '--test' in args else []) + expected
+        assert Path(args[-1]).read_text() == 'fixture'
+        return 0
+    assert args[0] in ('-qp', '-qa')
+    assert args[1:3] == ['--queryformat', r'%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n']
+    if args[0] == '-qa' and case not in ('installed', 'old_release', 'wrong_exec'):
+        return 0
+    name = 'pbspro-server' if case == 'wrong_name' else 'pbspro-execution'
+    version = '2024.1.3' if case == 'bad_version' else os.environ['BL26_VERSION']
+    arch = 'aarch64' if case == 'bad_arch' else 'x86_64'
+    release = {'stock': '0.el9', 'bad_os': '0.el8', 'malformed': '(none)'}.get(case, '7.el9')
+    if case == 'old_release' and args[0] == '-qa':
+        release = '0.el9'
+    if case == 'swapped' and Path(args[-1]).name == 'execution.rpm':
+        release = '9.el9'
+    print(name, version, release, arch)
+    return 0
+
+
 if __name__ == '__main__':
-    if sys.argv[1] == 'prepare':
-        prepare(Path(sys.argv[2]))
+    if sys.argv[1] in ('prepare', 'prepare_rpm'):
+        prepare(Path(sys.argv[2]), sys.argv[1] == 'prepare_rpm')
     else:
+        if Path(sys.argv[1]).name in ('qstat', 'qmgr', 'pbsnodes'):
+            assert Path(sys.argv[1]).parent == Path(os.environ['MOCK_PRIMARY_EXEC']) / 'bin'
         sys.exit(run(Path(sys.argv[1]).name, sys.argv[2:]))

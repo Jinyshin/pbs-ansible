@@ -14,6 +14,7 @@
 
 - name: "{{ scenario.name }} 실행"
   environment:
+    MOCK_PRIMARY_EXEC: /srv/test-primary
     BL26_CASE: "{{ scenario.name }}"
     BL26_VERSION: "{{ pbs_version }}"
   block:
